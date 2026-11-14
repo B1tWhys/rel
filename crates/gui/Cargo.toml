@@ -17,16 +17,18 @@ nvim-tests = []
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+euclid = "0.22"
 iced = { version = "0.14", features = ["advanced", "highlighter", "markdown", "tokio"] }
 lucide-icons = { version = "1", features = ["iced"] }
 opener = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 sstack = { path = "../core", default-features = false }
 sstack-tools = { path = "../tools" }
+tempfile = "3"
 
 [dev-dependencies]
 iced_test = "0.14"
-serde_json = "1"
-tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [lints]

@@ -123,7 +123,8 @@ pub struct VimPrompt {
     size: (u16, u16),
     /// What sets this prompt apart from every other, so that iced measures it afresh when it
     /// takes the place of another, as a new Session's prompt does, instead of treating it as one
-    /// already measured.
+    /// already measured. It also tells the window which prompt nvim's reports belong to, wherever
+    /// the prompt has moved.
     key: u64,
 }
 
@@ -219,7 +220,14 @@ impl VimPrompt {
         self.events.subscription()
     }
 
-    /// Returns what nvim reports as a stream, which can be taken once.
+    /// Returns what sets this prompt apart from every other prompt started in this run, which
+    /// stays the same as the prompt moves from an Empty Session View to its Session.
+    pub fn id(&self) -> u64 {
+        self.key
+    }
+
+    /// Returns what nvim reports as a stream, which can be taken once. It ends once nvim has
+    /// been shut down, after this prompt is dropped.
     #[cfg(test)]
     pub fn events(&self) -> impl iced::futures::Stream<Item = VimEvent> + use<> {
         self.events.stream()

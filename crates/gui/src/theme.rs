@@ -18,12 +18,12 @@ const BACKGROUND: Color = color!(0x000505);
 /// The color of text, near white.
 const TEXT: Color = color!(0xfefcfd);
 
-/// The color of buttons, of the Session on screen in the sidebar and of anything else iced draws
+/// The color of buttons, of the Session on screen in the Sessions List and of anything else iced draws
 /// as the main action, a muted violet.
 const PRIMARY: Color = color!(0x5d5d81);
 
 /// The background of panels that stand apart from the window's background, such as the prompt's
-/// box, what the person said in the transcript, and the Sessions in the sidebar other than the
+/// box, what the person said in the transcript, and the Sessions in the Sessions List other than the
 /// one on screen, a deep purple.
 const SURFACE: Color = color!(0x3b3355);
 
@@ -82,6 +82,23 @@ pub fn menu(theme: &Theme) -> container::Style {
     )
 }
 
+/// How thick the edge around the row under a Sessions List's cursor is, in logical pixels.
+const CURSOR_EDGE: f32 = 2.0;
+
+/// Returns `style`, the style of a row of a Sessions List, with an edge in the highlight color,
+/// as the row under the list's cursor is drawn. The edge shows on the main color of the Session
+/// on screen and on the panel color of any other, so the cursor stays apart from the highlight.
+pub fn under_cursor(style: &button::Style) -> button::Style {
+    let edge = Border::default()
+        .rounded(CORNER_RADIUS)
+        .width(CURSOR_EDGE)
+        .color(HIGHLIGHT);
+    button::Style {
+        border: edge,
+        ..*style
+    }
+}
+
 /// Returns the style of text that matters less than what is around it, such as what the model
 /// thought or said on its way to an answer. It is dimmer than other text but still readable.
 pub fn muted(_: &Theme) -> text::Style {
@@ -102,7 +119,7 @@ fn muted_color() -> Color {
 }
 
 /// Returns the style of a button that is available but not the focus, in its `status`, such as a
-/// Session in the sidebar other than the one on screen. It is drawn in the panel color.
+/// Session in the Sessions List other than the one on screen. It is drawn in the panel color.
 pub fn quiet(theme: &Theme, status: button::Status) -> button::Style {
     let color = if status == button::Status::Hovered {
         deviate(SURFACE, HOVER_LIFT)
@@ -141,6 +158,19 @@ mod tests {
                 contrast >= READABLE,
                 "{text:?} on {background:?} has a contrast of {contrast}"
             );
+        }
+    }
+
+    #[test]
+    fn the_cursor_keeps_a_rows_colors_and_adds_an_edge_that_shows_on_them() {
+        let theme = theme();
+        let on_screen = button::primary(&theme, button::Status::Active);
+        let under = under_cursor(&on_screen);
+        assert_eq!(under.background, on_screen.background);
+        assert_ne!(under.border, on_screen.border);
+        for background in [PRIMARY, SURFACE] {
+            let contrast = under.border.color.relative_contrast(background);
+            assert!(contrast >= 3.0, "the edge on {background:?} has {contrast}");
         }
     }
 

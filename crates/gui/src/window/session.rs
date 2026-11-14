@@ -19,8 +19,8 @@ use sstack::running_harness::Waits;
 use sstack::session::{self, SessionSummary};
 use sstack::vim::VimEvent;
 
-use super::input::Input;
-use super::sidebar::{Activity, Row};
+use super::input::{Input, lost_words};
+use super::sessions_list::{Activity, Row};
 use super::{Message, Opened};
 use crate::asked::Asking;
 use crate::reports::Reports;
@@ -37,7 +37,7 @@ enum Unseen {
 
 /// One Session as the window keeps it, up to date while another is on screen, so that switching
 /// to it finds its transcript, half-typed prompt and open questions as they were.
-pub struct SessionView {
+pub struct TrackedSession {
     /// The Session's id, which `--resume` accepts.
     id: String,
     /// Where the Session is stored.
@@ -55,7 +55,7 @@ pub struct SessionView {
     /// What the Session is doing until it has a controller, which then keeps track instead:
     /// parked if an earlier run left a Turn parked in it, and otherwise idle.
     stored: SessionState,
-    /// How long the Session has waited for the person or worked, which orders the sidebar.
+    /// How long the Session has waited for the person or worked, which orders the Sessions List.
     waits: Waits,
     /// What the person has not seen yet.
     unseen: Option<Unseen>,
@@ -81,7 +81,7 @@ pub struct SessionView {
     following: bool,
 }
 
-impl SessionView {
+impl TrackedSession {
     /// Creates the view of a Session on disk, with no agent yet.
     pub fn stored(summary: SessionSummary) -> Self {
         let mut view = Self::blank(summary.path, summary.modified);
@@ -93,10 +93,11 @@ impl SessionView {
         view
     }
 
-    /// Creates the view of a Session that has only just opened.
-    pub fn opened(opened: Opened) -> Self {
+    /// Creates the view of a Session that has only just opened, which types into `prompt` if
+    /// given, as an Empty Session View's prompt carries on into the Session it starts.
+    pub fn opened(opened: Opened, prompt: Option<Input>) -> Self {
         let mut view = Self::blank(opened.run.session.clone(), SystemTime::now());
-        view.attach(opened);
+        view.attach(opened, prompt);
         view
     }
 
@@ -121,22 +122,26 @@ impl SessionView {
         }
     }
 
-    /// Gives the Session the agent it was missing, telling the person how it was set up, and
-    /// starts nvim if the person wants it, which spares a Session never shown from running one. A
-    /// Turn an earlier run left parked stays parked until [`Self::continue_parked`].
+    /// Gives the Session the agent it was missing, telling the person how it was set up. The
+    /// Session types into `prompt` if given, with what it holds and however it types, as an
+    /// Empty Session View's prompt carries on into the Session it gets. With none, nvim starts
+    /// if the person wants it, which spares a Session never shown from running one. A Turn an
+    /// earlier run left parked stays parked until [`Self::continue_parked`].
     ///
     /// Must be called inside a Tokio runtime, which runs the Session's Turns and its nvim.
-    pub fn attach(&mut self, opened: Opened) {
+    pub fn attach(&mut self, opened: Opened, prompt: Option<Input>) {
         let Opened {
             run,
             reports,
             sender,
         } = opened;
         self.runnable = commands::runnable(&run.skills).into();
-        if run.vim {
-            self.prompt.start_vim();
-            self.prompt.offer(self.runnable.clone());
+        match prompt {
+            Some(prompt) => self.prompt = prompt,
+            None if run.vim => self.prompt.start_vim(),
+            None => {}
         }
+        self.prompt.offer(self.runnable.clone());
         let parked = session::is_parked(&run.session).unwrap_or(false);
         if let Ok(Some(since)) = session::put_off_since(&run.session) {
             self.waits.put_off(since);
@@ -202,7 +207,8 @@ impl SessionView {
     }
 
     /// Returns where the Session's reports, and those of its nvim if the person types into one,
-    /// reach the window, tagged with its id. A Session with no agent yet reports nothing.
+    /// reach the window. Reports are tagged with the Session's id, and nvim's with its prompt's
+    /// key. A Session with no agent yet reports nothing.
     pub fn subscription(&self) -> Subscription<Message> {
         let Some(reports) = &self.reports else {
             return Subscription::none();
@@ -211,18 +217,11 @@ impl SessionView {
             .subscription()
             .with(self.id.clone())
             .map(|(id, report)| Message::Report(id, report));
-        let Input::Vim(vim) = &self.prompt else {
-            return reports;
-        };
-        let vim = vim
-            .subscription()
-            .with(self.id.clone())
-            .map(|(id, event)| Message::Vim(id, event));
-        Subscription::batch([reports, vim])
+        Subscription::batch([reports, self.prompt.subscription()])
     }
 
     /// Runs `act` on the Session's controller, if it has one yet, timing the waits that order
-    /// the sidebar by what `act` changed.
+    /// the Sessions List by what `act` changed.
     pub fn control<R>(&mut self, act: impl FnOnce(&mut SessionController) -> R) -> Option<R> {
         let controller = self.controller.as_mut()?;
         let before = controller.state();
@@ -236,7 +235,7 @@ impl SessionView {
         self.control(SessionController::continue_parked);
     }
 
-    /// Returns a value that sorts this Session into its place in the sidebar.
+    /// Returns a value that sorts this Session into its place in the Sessions List.
     pub fn queue_position(&self) -> (bool, SystemTime) {
         self.waits.position(self.state())
     }
@@ -250,18 +249,24 @@ impl SessionView {
         session::known_name(self.name.as_deref(), self.first_prompt.as_deref(), naming)
     }
 
-    /// Returns how the sidebar shows this Session as of `now`.
+    /// Returns how the Sessions List shows this Session as of `now`.
     pub fn row(&self, now: SystemTime) -> Row {
         Row {
             id: self.id.clone(),
-            name: session::listed_name(self.known_name().as_deref()),
+            name: self.listed_name(),
             activity: self.activity(),
             waiting: self.state().is_waiting().then(|| self.waits.waited(now)),
         }
     }
 
+    /// Returns the Session Name the Sessions List shows, or what it shows while the Session
+    /// has no name yet. It may be any length.
+    pub fn listed_name(&self) -> String {
+        session::listed_name(self.known_name().as_deref())
+    }
+
     /// Returns what to tell the person about this Session at a glance.
-    fn activity(&self) -> Activity {
+    pub fn activity(&self) -> Activity {
         match (self.state(), self.unseen) {
             (SessionState::Working, _) => Activity::Working,
             (SessionState::AwaitingAnswer, _) => Activity::Blocked,
@@ -275,8 +280,14 @@ impl SessionView {
     /// Notes that the person is now looking at this Session, which brings its newest output back
     /// into view.
     pub fn viewed(&mut self) {
-        self.unseen = None;
+        self.seen();
         self.following = true;
+    }
+
+    /// Notes that the person can see this Session again, with its transcript where they left
+    /// it.
+    pub fn seen(&mut self) {
+        self.unseen = None;
     }
 
     /// Lists the Session under `name`, or under its first prompt again if `name` is `None`. Only
@@ -383,11 +394,6 @@ impl SessionView {
         self.control(SessionController::answered);
     }
 
-    /// Changes the plain prompt as the person asked.
-    pub fn edit(&mut self, action: text_editor::Action) {
-        self.prompt.perform(action);
-    }
-
     /// Takes what the person typed out of the plain prompt, leaving it empty. Nvim hands its text
     /// back later instead, so this asks it to and returns `None`.
     pub fn take_prompt(&mut self) -> Option<text_editor::Content> {
@@ -416,8 +422,7 @@ impl SessionView {
     pub fn vim_reported(&mut self, event: &VimEvent) -> bool {
         let taken = self.prompt.vim_reported(event);
         if let (true, VimEvent::Lost { failure, .. }) = (taken, event) {
-            let words = format!("typing into the plain prompt: {failure}. /vim tries again");
-            self.notice(words);
+            self.notice(lost_words(failure));
         }
         taken
     }

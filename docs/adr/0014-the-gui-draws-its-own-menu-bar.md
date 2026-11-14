@@ -1,8 +1,8 @@
-# The GUI draws a bar of its own atop the Session's pane
+# The GUI draws a bar of its own atop each Content Panel
 
-The GUI shows the Session on screen under a bar of its own, drawn by iced like the rest of the window, rather than in the native menu bar of the operating system. Its Session menu starts Sessions, renames and archives the Session on screen, and moves it to another Connection. The bar belongs to the Session's pane, not to the window, because panes are meant to become modes, as in Blender, each with its own bar and its own actions.
+The GUI shows the Session on screen under a bar of its own, drawn by iced like the rest of the window, rather than in the native menu bar of the operating system. Its Session menu starts Sessions, renames and archives the Session on screen, and moves it to another Connection. The bar belongs to the Content Panel, not to the window, because each Panel Type has its own bar and its own actions, as an editor does in Blender (ADR-0020).
 
-iced has no menu bar of its own. We rejected a native one through the `muda` crate for three reasons. A native menu bar belongs to the whole window, so it cannot offer one pane's actions beside another's. On Linux, `muda` needs a GTK window, which winit does not create. And `iced_test` cannot click a native menu, so the agent could not test it headlessly, which ADR 0009 counts on. A bar drawn in the pane works the same on macOS and Linux and is tested like any other widget. The cost is that on macOS nothing appears in the menu at the top of the screen.
+iced has no menu bar of its own. We rejected a native one through the `muda` crate for three reasons. A native menu bar belongs to the whole window, so it cannot offer one Content Panel's actions beside another's. On Linux, `muda` needs a GTK window, which winit does not create. And `iced_test` cannot click a native menu, so the agent could not test it headlessly, which ADR 0009 counts on. A bar drawn in the Content Panel works the same on macOS and Linux and is tested like any other widget. The cost is that on macOS nothing appears in the menu at the top of the screen.
 
 ## Consequences
 

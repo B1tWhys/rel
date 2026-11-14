@@ -5501,10 +5501,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "euclid",
  "iced",
  "iced_test",
  "lucide-icons",
  "opener",
+ "serde",
  "serde_json",
  "sstack",
  "sstack-tools",

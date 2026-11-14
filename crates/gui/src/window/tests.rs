@@ -19,6 +19,54 @@ use crate::asked::Asking;
 use crate::test_support::{ask_call, bash_call, path_of, readied, reply, typed, worktree_of};
 use crate::transcript::{Approval, Block, CommandAnswer, Decision};
 
+/// The id of the prompt in the Session View a window opens with, which is its second Content
+/// Panel, after the Sessions List.
+const PROMPT: &str = "prompt-1";
+
+/// The id of the transcript's scrollable in the Session View a window opens with.
+const TRANSCRIPT: &str = "transcript-1";
+
+/// The id of the scrollable of the Sessions List a window opens with, its first Content Panel.
+const LIST: &str = "list-0";
+
+impl Window {
+    /// Returns the Session on screen, which a test that calls this counts on there being.
+    fn view_ref(&self) -> &TrackedSession {
+        self.on_screen().expect("a Session should be on screen")
+    }
+
+    /// Returns the Session on screen, to change it, which a test that calls this counts on
+    /// there being.
+    fn view_mut(&mut self) -> &mut TrackedSession {
+        let shown = self.shown().expect("a Session should be on screen");
+        &mut self.views[shown]
+    }
+}
+
+/// Opens an Empty Session View in `window`, as `/new` does, and has it show a new Session
+/// started in its worktree, as a first prompt would, but without starting a Turn.
+fn start_new(window: &mut Window) {
+    let _ = window.update(Message::NewSession);
+    let start = Start::New(Place::Worktree);
+    let opened = window.sessions.open(start, None).expect("a new Session");
+    window.views.push(TrackedSession::opened(opened, None));
+    window.put_on_screen(window.views.len() - 1);
+}
+
+/// Returns what the Empty Session View that had focus last keeps, which a test that calls this
+/// counts on there being.
+fn unstarted_ref(window: &Window) -> &content::Unstarted {
+    let panel = window.recent_unstarted().expect("an Empty Session View");
+    let content = window.layout.content(panel).and_then(Content::unstarted);
+    content.expect("an Empty Session View")
+}
+
+/// Returns how the Session that `ready` shows first was set up, to change it, which a test that
+/// calls this counts on there being.
+fn first_run(ready: &mut Ready) -> &mut Run {
+    &mut ready.first.as_mut().expect("a first Session").run
+}
+
 /// Opens a window on a new Session whose model gives the `script`ed responses in order.
 fn window(script: Vec<Scripted>) -> (TempDir, Window) {
     let dir = TempDir::new().unwrap();
@@ -412,7 +460,7 @@ async fn pressing_rebuild_starts_a_worktree_rebuild_and_pressing_it_again_does_n
     assert!(window.harness.phase().is_rebuilding());
     let mut ui = simulator(window.view());
     let _ = ui.click("Rebuild").unwrap();
-    assert_eq!(ui.into_messages().count(), 0);
+    assert_eq!(said(ui.into_messages()).len(), 0);
 }
 
 #[tokio::test]
@@ -440,8 +488,8 @@ async fn quitting_during_a_turn_waits_for_it_to_reach_the_end_of_its_step() {
 async fn opening_tells_the_person_about_the_setup_and_names_the_window() {
     let dir = TempDir::new().unwrap();
     let mut ready = readied(dir.path(), vec![], &[]);
-    ready.first.run.notices = vec!["working in the main checkout".into()];
-    ready.first.run.descriptions_left_out = 3;
+    first_run(&mut ready).notices = vec!["working in the main checkout".into()];
+    first_run(&mut ready).descriptions_left_out = 3;
 
     let window = Window::open(ready);
 
@@ -458,8 +506,8 @@ fn naming_window(named: Scripted) -> (TempDir, Window) {
     let dir = TempDir::new().unwrap();
     let mut ready = readied(dir.path(), vec![Ok(reply("ok"))], &[]);
     let provider = Arc::new(ScriptedProvider::new([named]));
-    let log = ready.first.run.session.clone();
-    ready.first.run.naming = Some(Naming::new(provider, "scripted".into(), log));
+    let log = first_run(&mut ready).session.clone();
+    first_run(&mut ready).naming = Some(Naming::new(provider, "scripted".into(), log));
     (dir, Window::open(ready))
 }
 
@@ -581,6 +629,25 @@ async fn typing_into_the_prompt_and_pressing_send_starts_a_turn() {
     assert_eq!(blocks(&window), [Block::Prompt("hello".into())]);
 }
 
+/// Returns what `messages` from the window's widgets say, taken out of the Content Panels they
+/// came from, without the clicks that only give a Content Panel focus.
+fn said(messages: impl IntoIterator<Item = Message>) -> Vec<Message> {
+    let said = messages.into_iter().filter_map(|message| match message {
+        Message::In(_, message) => Some(*message),
+        Message::Focus(_) => None,
+        message => Some(message),
+    });
+    said.collect()
+}
+
+/// Closes the Session View of the Session with id `id`, leaving the Session open.
+fn close_view(window: &mut Window, id: &str) {
+    let panel = window
+        .panel_of(id)
+        .expect("the Session should be on screen");
+    window.layout.close(panel);
+}
+
 /// Draws `window`, does `act` to its widgets, and passes on the messages that come of it.
 fn interact(window: &mut Window, act: impl FnOnce(&mut Simulator<'_, Message>)) {
     let mut ui = simulator(window.view());
@@ -653,7 +720,7 @@ async fn opening_shows_what_the_session_already_held_before_the_setup_notices() 
         Entry::TurnCancelled,
     ];
     let mut ready = readied(dir.path(), vec![], &held);
-    ready.first.run.notices = vec!["working in the main checkout".into()];
+    first_run(&mut ready).notices = vec!["working in the main checkout".into()];
     let mut window = Window::open(ready);
 
     let resumed = reports(&window).next().await.unwrap();
@@ -853,8 +920,8 @@ async fn scrolling_the_transcript_says_whether_the_newest_output_is_in_view() {
     };
     let _ = ui.simulate([wheel(-10_000.0), wheel(3.0)]);
 
-    let scrolled: Vec<_> = ui
-        .into_messages()
+    let scrolled: Vec<_> = said(ui.into_messages())
+        .into_iter()
         .filter_map(|message| match message {
             Message::Scrolled { at_end } => Some(at_end),
             _ => None,
@@ -1029,7 +1096,7 @@ async fn pressing_the_pill_jumps_to_the_newest_output() {
 
     let mut ui = simulator(window.view());
     let _ = ui.click(WAITING).unwrap();
-    let pressed: Vec<_> = ui.into_messages().collect();
+    let pressed = said(ui.into_messages());
     assert!(matches!(pressed.as_slice(), [Message::JumpToEnd]));
 
     assert_eq!(window.update(Message::JumpToEnd).units(), 1);
@@ -1176,7 +1243,7 @@ async fn the_interrupt_button_does_nothing_with_nothing_to_interrupt() {
     let mut ui = simulator(window.view());
     let _ = ui.click("Interrupt").unwrap();
 
-    assert_eq!(ui.into_messages().count(), 0);
+    assert_eq!(said(ui.into_messages()).len(), 0);
 }
 
 #[test]
@@ -1355,8 +1422,8 @@ async fn the_copy_button_beside_a_reply_copies_its_markdown() {
     let icon = char::from(lucide_icons::Icon::Copy).to_string();
     let _ = ui.click(icon.as_str()).unwrap();
 
-    let copied: Vec<_> = ui
-        .into_messages()
+    let copied: Vec<_> = said(ui.into_messages())
+        .into_iter()
         .filter_map(|message| match message {
             Message::Copy(words) => Some(words),
             _ => None,
@@ -1580,7 +1647,15 @@ async fn a_pill_shows_while_the_models_questions_wait_out_of_view() {
     assert!(simulator(window.view()).find(WAITING).is_err());
 }
 
+mod borders;
+mod cursor;
+mod empty;
+mod layout_keys;
+mod panel_types;
+mod panels;
+mod saving;
 mod sessions;
+mod tabs;
 mod vim;
 
 /// The window drawn frame after frame as the iced runtime draws it, keeping what widgets
@@ -1592,6 +1667,8 @@ struct Frames {
     cache: iced_test::runtime::user_interface::Cache,
     /// Where the mouse is, in logical pixels.
     cursor: iced::Point,
+    /// How big the window is drawn, in logical pixels.
+    size: iced::Size,
 }
 
 /// The widgets of [`Frames`] as the runtime holds them during one frame.
@@ -1602,8 +1679,14 @@ type Ui<'a> = iced_test::runtime::UserInterface<'a, Message, Theme, iced::Render
 struct Remembered {
     /// How far the transcript is scrolled from the top, in logical pixels.
     offset: Option<f32>,
+    /// How far the first Sessions List is scrolled from the top, in logical pixels.
+    list: Option<f32>,
     /// Whether the prompt has the keyboard.
     prompt_focused: bool,
+    /// Where the plain prompt is drawn, if it is.
+    prompt: Option<iced::Rectangle>,
+    /// Where the words of the Send button are drawn, if they are.
+    send: Option<iced::Rectangle>,
 }
 
 impl iced::advanced::widget::Operation for Remembered {
@@ -1622,16 +1705,31 @@ impl iced::advanced::widget::Operation for Remembered {
         if id == Some(&iced::advanced::widget::Id::from(TRANSCRIPT)) {
             self.offset = Some(translation.y);
         }
+        if id == Some(&iced::advanced::widget::Id::from(LIST)) {
+            self.list = Some(translation.y);
+        }
     }
 
     fn focusable(
         &mut self,
         id: Option<&iced::advanced::widget::Id>,
-        _bounds: iced::Rectangle,
+        bounds: iced::Rectangle,
         state: &mut dyn iced::advanced::widget::operation::Focusable,
     ) {
         if id == Some(&iced::advanced::widget::Id::from(PROMPT)) {
             self.prompt_focused = state.is_focused();
+            self.prompt = Some(bounds);
+        }
+    }
+
+    fn text(
+        &mut self,
+        _id: Option<&iced::advanced::widget::Id>,
+        bounds: iced::Rectangle,
+        text: &str,
+    ) {
+        if text == SEND {
+            self.send = Some(bounds);
         }
     }
 }
@@ -1650,7 +1748,14 @@ impl Frames {
             renderer,
             cache: iced_test::runtime::user_interface::Cache::default(),
             cursor,
+            size: iced::Size::new(1024.0, 768.0),
         }
+    }
+
+    /// Draws every frame from now on at `size`, in logical pixels, as when the person resizes
+    /// the window.
+    fn resize(&mut self, size: iced::Size) {
+        self.size = size;
     }
 
     /// Draws `window` and does `act` to its widgets, returning the messages that sent and what
@@ -1661,8 +1766,7 @@ impl Frames {
         act: impl FnOnce(&mut Ui<'_>, &mut iced::Renderer, iced::Point) -> Vec<Message>,
     ) -> (Vec<Message>, Remembered) {
         let cache = std::mem::take(&mut self.cache);
-        let size = iced::Size::new(1024.0, 768.0);
-        let mut ui = Ui::build(window.view(), size, cache, &mut self.renderer);
+        let mut ui = Ui::build(window.view(), self.size, cache, &mut self.renderer);
         let messages = act(&mut ui, &mut self.renderer, self.cursor);
         let mut remembered = Remembered::default();
         ui.operate(&self.renderer, &mut remembered);
@@ -1701,6 +1805,33 @@ impl Frames {
     fn prompt_focused(&mut self, window: &Window) -> bool {
         self.frame(window, |_, _, _| Vec::new()).1.prompt_focused
     }
+
+    /// Draws `window` and returns the picture it makes, one pixel to a logical pixel, as RGBA
+    /// bytes. Two pictures are equal when the window looks the same in both.
+    fn picture(&mut self, window: &Window) -> Vec<u8> {
+        use iced::advanced::renderer::{Headless as _, Style};
+        let theme = crate::theme::theme();
+        let base = iced::theme::Base::base(&theme);
+        let cache = std::mem::take(&mut self.cache);
+        let mut ui = Ui::build(window.view(), self.size, cache, &mut self.renderer);
+        let style = Style {
+            text_color: base.text_color,
+        };
+        ui.draw(
+            &mut self.renderer,
+            &theme,
+            &style,
+            mouse::Cursor::Unavailable,
+        );
+        self.cache = ui.into_cache();
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a window size in tests is small and whole"
+        )]
+        let size = iced::Size::new(self.size.width as u32, self.size.height as u32);
+        self.renderer.screenshot(size, 1.0, base.background_color)
+    }
 }
 
 #[tokio::test]
@@ -1726,6 +1857,7 @@ async fn opening_and_closing_the_menu_keeps_the_transcript_where_it_was_scrolled
         MenuEvent::Toggle,
         MenuEvent::Connections,
         MenuEvent::Rename,
+        MenuEvent::PanelTypes,
         MenuEvent::Close,
     ];
     for event in menu {
@@ -1758,7 +1890,7 @@ async fn an_open_menu_stays_open_as_time_passes_and_the_mouse_moves_into_it() {
     let _ = window.update(Message::Menu(MenuEvent::Toggle));
 
     let _ = window.update(Message::Tick);
-    assert_eq!(window.menu, Menu::Session, "after a tick");
+    assert_eq!(*window.open_menu(), Menu::Session, "after a tick");
 
     let moves: Vec<_> = (0..40_u8)
         .map(|step| {
@@ -1768,4 +1900,95 @@ async fn an_open_menu_stays_open_as_time_passes_and_the_mouse_moves_into_it() {
         .collect();
     let (messages, _) = frames.draw(&window, &moves);
     assert!(messages.is_empty(), "moving the mouse sent {messages:?}");
+}
+
+/// A window size whose Session View, beside the Sessions List, is wide enough for the prompt
+/// and its buttons on one row.
+const WIDE: iced::Size = iced::Size::new(1024.0, 768.0);
+
+/// A window size whose Session View, beside the Sessions List, is too narrow for the prompt
+/// and its buttons on one row.
+const NARROW: iced::Size = iced::Size::new(400.0, 768.0);
+
+/// Returns where `frames` draw the prompt of `window` and the words of its Send button.
+fn prompt_and_send(frames: &mut Frames, window: &Window) -> (iced::Rectangle, iced::Rectangle) {
+    let remembered = frames.frame(window, |_, _, _| Vec::new()).1;
+    let prompt = remembered.prompt.expect("the prompt should be drawn");
+    (prompt, remembered.send.expect("Send should be drawn"))
+}
+
+#[tokio::test]
+async fn the_buttons_sit_beside_the_prompt_in_a_wide_session_view_and_under_it_in_a_narrow_one() {
+    let (_dir, window) = window(vec![]);
+    let mut frames = Frames::new(iced::Point::ORIGIN);
+
+    let (prompt, send) = prompt_and_send(&mut frames, &window);
+    assert!(send.x > prompt.x + prompt.width, "{prompt:?} {send:?}");
+    assert!(prompt.width >= MIN_PROMPT_WIDTH, "{prompt:?}");
+    assert!(send.y < prompt.y + prompt.height, "{prompt:?} {send:?}");
+
+    frames.resize(NARROW);
+    let (prompt, send) = prompt_and_send(&mut frames, &window);
+    assert!(send.y >= prompt.y + prompt.height, "{prompt:?} {send:?}");
+    let area = Rect::new(
+        euclid::Point2D::new(SPACING, SPACING),
+        euclid::Size2D::new(NARROW.width - 2.0 * SPACING, NARROW.height - 2.0 * SPACING),
+    );
+    let view = window.layout.focused_rect(room(area)).unwrap();
+    assert!(
+        (prompt.width - view.width()).abs() < 1.0,
+        "{prompt:?} {view:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_prompt_keeps_the_keyboard_as_its_buttons_move_under_it_and_back() {
+    let (_dir, window) = window(vec![]);
+    let mut frames = Frames::new(iced::Point::ORIGIN);
+    frames.focus_prompt(&window);
+    assert!(frames.prompt_focused(&window));
+
+    frames.resize(NARROW);
+    assert!(frames.prompt_focused(&window), "under the prompt");
+    frames.resize(WIDE);
+    assert!(frames.prompt_focused(&window), "back beside it");
+}
+
+#[tokio::test]
+async fn nvim_learns_the_width_its_prompt_gets_as_the_buttons_move() {
+    let dir = TempDir::new().unwrap();
+    let mut ready = readied(dir.path(), vec![], &[]);
+    first_run(&mut ready).vim = true;
+    let mut window = Window::open(ready);
+    let mut frames = Frames::new(iced::Point::ORIGIN);
+    let resized = |frames: &mut Frames, window: &Window| {
+        let redraw = iced::Event::Window(iced::window::Event::RedrawRequested(
+            iced::time::Instant::now(),
+        ));
+        let messages = frames.frame(window, |ui, renderer, cursor| {
+            let mut messages = Vec::new();
+            let _ = ui.update(
+                &[redraw],
+                mouse::Cursor::Available(cursor),
+                renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut messages,
+            );
+            messages
+        });
+        let widths = said(messages.0)
+            .into_iter()
+            .filter_map(|message| match message {
+                Message::PromptResized(size) => Some(size.width),
+                _ => None,
+            });
+        widths.last()
+    };
+
+    let wide = resized(&mut frames, &window).expect("nvim should learn its width");
+    let _ = window.update(Message::PromptResized(iced::Size::new(wide, 30.0)));
+    frames.resize(NARROW);
+    let narrow = resized(&mut frames, &window).expect("nvim should learn its new width");
+
+    assert!(narrow < wide, "{narrow} should be less than {wide}");
 }

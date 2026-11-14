@@ -10,18 +10,19 @@ use anyhow::{Result, bail};
 use iced::futures::future::{self, BoxFuture, FutureExt};
 use iced::widget::text_editor::{Action, Edit};
 use sstack::agent::{Agent, AgentConfig};
+use sstack::commands::Skill;
 use sstack::connection::{
     Config, Connections, SecretStore,
     scripted::{Scripted, ScriptedProvider},
 };
-use sstack::open_session::{ReportingApprover, ReportingAsker, Run, Start};
+use sstack::open_session::{Place, ReportingApprover, ReportingAsker, Run, Start};
 use sstack::session::{AssistantEntry, Entry, SessionLog, StopReason, ToolCall, Usage};
 use sstack::tools::{SessionInfo, ToolBox, ToolContext};
 use sstack::workspace::{Checkout, Sandbox};
 use sstack_tools::standard;
 
 use crate::reports::Reports;
-use crate::window::{Message, Opened, Ready, Sessions};
+use crate::window::{LayoutFile, Message, Opened, Ready, Sessions, StartingConnections};
 
 /// Returns a model response that ends the Turn with `text`.
 pub fn reply(text: &str) -> AssistantEntry {
@@ -85,8 +86,8 @@ pub fn store(dir: &Path, id: &str, entries: &[Entry]) {
 }
 
 /// Opens the Session stored at `path`, working in `dir`, whose model gives the `script`ed
-/// responses in order. Shell commands are asked about, and the model's Questions put, through the
-/// Session's reports, as they are outside tests.
+/// responses in order. It runs on the default Connection. Shell commands are asked about, and
+/// the model's Questions put, through the Session's reports, as they are outside tests.
 fn open_stored(dir: &Path, path: PathBuf, script: Vec<Scripted>) -> Opened {
     let (log, entries) = SessionLog::open(&path).unwrap();
     let (reports, sender) = Reports::new();
@@ -137,10 +138,15 @@ impl SecretStore for AnyKey {
 /// Returns the built-in Connections for the Session stored at `path`, running on the default
 /// one, with a secret for each.
 pub fn connections(path: &Path) -> Connections {
-    let config = Config::default();
+    connections_on(path, &Config::default().default_connection)
+}
+
+/// Returns the built-in Connections for the Session stored at `path`, running on the one called
+/// `current`, with a secret for each.
+fn connections_on(path: &Path, current: &str) -> Connections {
     Connections::builder()
-        .current(config.default_connection.clone())
-        .config(config)
+        .current(current.to_owned())
+        .config(Config::default())
         .log(path.to_owned())
         .main(path.parent().unwrap().to_owned())
         .keyring(Arc::new(AnyKey))
@@ -153,12 +159,36 @@ pub fn connections(path: &Path) -> Connections {
 pub fn readied(dir: &Path, script: Vec<Scripted>, entries: &[Entry]) -> Ready {
     store(dir, "1", entries);
     Ready {
-        first: open_stored(dir, path_of(dir, "1"), script),
+        first: Some(open_stored(dir, path_of(dir, "1"), script)),
+        ..unstarted(dir)
+    }
+}
+
+/// Returns a window readied in `dir` with no Session to show first, as a launch without
+/// `--resume` is. The first Session it starts gets id 2.
+pub fn unstarted(dir: &Path) -> Ready {
+    Ready {
+        first: None,
         stored: Vec::new(),
         sessions: Box::new(TestSessions::new(dir)),
         build: never_built,
         relaunch: Arc::default(),
+        layout_file: LayoutFile::in_directory(&layout_directory(dir)),
     }
+}
+
+/// Returns the data directory that a window readied in `dir` saves its Layout in.
+pub fn layout_directory(dir: &Path) -> PathBuf {
+    dir.join("data")
+}
+
+/// A new Session that a test's [`TestSessions`] started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Started {
+    /// Where the Session works.
+    pub place: Place,
+    /// The name of the Connection it was asked to start on, if any.
+    pub connection: Option<String>,
 }
 
 /// What a test's [`TestSessions`] did, which the test keeps a handle on after the window takes
@@ -167,6 +197,11 @@ pub fn readied(dir: &Path, script: Vec<Scripted>, entries: &[Entry]) -> Ready {
 pub struct Done {
     /// The ids of the Sessions put away, in order.
     pub archived: Vec<String>,
+    /// The new Sessions started, in order.
+    pub started: Vec<Started>,
+    /// The ids of the Sessions opened, new or stored, in order, which names a Session twice
+    /// if it was opened twice.
+    pub opened: Vec<String>,
 }
 
 /// Sessions stored in a test's directory, opened with scripted models.
@@ -182,6 +217,11 @@ pub struct TestSessions {
     pub unfinished: Option<String>,
     /// Whether opening any Session fails.
     pub broken: bool,
+    /// The Skills a new Session could run, which none can until a test adds some.
+    pub skills: Vec<Skill>,
+    /// Whether the person wants to type into a real nvim. Sessions opened here never start in
+    /// nvim themselves, but an Empty Session View does when this is set.
+    pub vim: bool,
     /// What these Sessions did, shared with the test.
     pub done: Rc<RefCell<Done>>,
 }
@@ -195,27 +235,62 @@ impl TestSessions {
             next: 2,
             unfinished: None,
             broken: false,
+            skills: Vec::new(),
+            vim: false,
             done: Rc::default(),
         }
+    }
+
+    /// Stores a new, blank Session working in `place`, noting that it was asked to start on the
+    /// Connection called `connection`, and returns its id.
+    fn start(&mut self, place: Place, connection: Option<&str>) -> String {
+        let id = self.next.to_string();
+        self.next += 1;
+        store(&self.dir, &id, &[]);
+        let connection = connection.map(str::to_owned);
+        let started = Started { place, connection };
+        self.done.borrow_mut().started.push(started);
+        id
     }
 }
 
 impl Sessions for TestSessions {
-    fn open(&mut self, start: Start<'_>) -> Result<Opened> {
+    /// Opens a Session with the next script and [`Self::skills`], on the Connection asked for if
+    /// any. Every Session opened is noted in [`Done::opened`], and a new one in
+    /// [`Done::started`] too.
+    fn open(&mut self, start: Start<'_>, connection: Option<&str>) -> Result<Opened> {
         if self.broken {
             bail!("the Session is open elsewhere");
         }
         let id = match start {
             Start::Resume(id) => id.to_owned(),
-            Start::New(_) => {
-                let id = self.next.to_string();
-                self.next += 1;
-                store(&self.dir, &id, &[]);
-                id
-            }
+            Start::New(place) => self.start(place, connection),
         };
+        self.done.borrow_mut().opened.push(id.clone());
         let script = self.scripts.pop_front().unwrap_or_default();
-        Ok(open_stored(&self.dir, path_of(&self.dir, &id), script))
+        let mut opened = open_stored(&self.dir, path_of(&self.dir, &id), script);
+        opened.run.skills.clone_from(&self.skills);
+        if let Some(connection) = connection {
+            opened.run.connections = connections_on(&opened.run.session, connection);
+        }
+        Ok(opened)
+    }
+
+    /// Offers the built-in Connections, starting on the default one in settings.
+    fn connections(&self) -> StartingConnections {
+        let config = Config::default();
+        StartingConnections {
+            names: config.connections.keys().cloned().collect(),
+            default: config.default_connection,
+        }
+    }
+
+    fn skills(&self) -> Vec<Skill> {
+        self.skills.clone()
+    }
+
+    fn wants_vim(&self) -> bool {
+        self.vim
     }
 
     fn check_archive(&self, _id: &str) -> Result<()> {

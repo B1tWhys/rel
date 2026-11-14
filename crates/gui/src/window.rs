@@ -1,10 +1,21 @@
-//! The window: the Sessions the person can switch between, and the one on screen, with what was
-//! said in it and a prompt to say more.
+//! The window: the Sessions of one project, and a Layout of Panels that list them and show them,
+//! each Session View with what was said in its Session and a prompt to say more.
+//!
+//! Most of what the person does acts on the Session on screen: the Session of the Session View
+//! that had focus last. If that is an Empty Session View, no Session is on screen, and what the
+//! person types and chooses goes to the Empty Session View instead.
 
+mod content;
 mod input;
+mod keys;
+mod list_cursor;
 mod menu;
+mod saved_layout;
 mod session;
-mod sidebar;
+mod sessions_list;
+mod tab_bar;
+mod tiles;
+mod unstarted;
 
 use std::fmt::Display;
 use std::path::PathBuf;
@@ -12,20 +23,24 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
+use content::{Content, PanelType, Part, Viewing};
 use iced::futures::future::{self, BoxFuture, FutureExt};
 use iced::widget::scrollable::Viewport;
-use iced::widget::text_editor::{Binding, KeyPress};
 use iced::widget::{
-    button, column, container, mouse_area, opaque, operation, row, scrollable, space, stack, text,
-    text_editor,
+    button, column, container, mouse_area, opaque, operation, responsive, row, scrollable, space,
+    stack, text, text_editor,
 };
 use iced::{
-    Element, Fill, Size, Subscription, Task, Theme, clipboard, keyboard, task, time, window,
+    Element, Fill, Padding, Shrink, Size, Subscription, Task, Theme, clipboard, keyboard, task,
+    time, window,
 };
 use input::Input;
+use keys::{LayoutKey, ListKey, in_list, kept_from_nvim, pressed, shortcut};
 use menu::{Menu, MenuEvent};
-use session::SessionView;
-use sstack::commands::Command;
+pub use saved_layout::LayoutFile;
+use saved_layout::{SavedContent, StillThere};
+use session::TrackedSession;
+use sstack::commands::{Command, Skill, parse_command};
 use sstack::connection::Connections;
 use sstack::open_session::{
     Exit, OpenSessions, Outcome, Place, Refusal, Run, SessionController, SessionState, Start,
@@ -35,17 +50,17 @@ use sstack::running_harness::{InSession, Phase, RunningHarness};
 use sstack::session::{SessionSummary, window_title};
 use sstack::vim::VimEvent;
 use sstack::workspace::Checkout;
+use tiles::Tiles;
 
 use crate::asked::Controls;
+use crate::layout::{Border, Layout, PanelId, Placed, Point, Rect, Room, Saved};
 use crate::reports::Reports;
 use crate::transcript::{CommandAnswer, Handlers};
 use crate::vim_prompt::KeyOutcome;
 
-/// The id of the prompt, by which tests find it.
-const PROMPT: &str = "prompt";
-
-/// The id of the transcript's scrollable, by which the window keeps it at the newest output.
-const TRANSCRIPT: &str = "transcript";
+/// The share of the window's width that the Sessions List starts with, where the Session View
+/// beside it has 1.
+const LIST_SHARE: f32 = 0.35;
 
 /// How far from the newest output, in logical pixels, the transcript can sit and still follow
 /// it, so that rounding in the layout does not stop it following.
@@ -53,6 +68,28 @@ const FOLLOW_SLACK: f32 = 1.0;
 
 /// Space between the parts of the window, and around them, in logical pixels.
 const SPACING: f32 = 10.0;
+
+/// How far outside the focused Panel the outer edge of its outline is, in logical pixels. Less
+/// than half of [`SPACING`], so the outline stays clear of the Panel beside it.
+const OUTSET: f32 = 4.0;
+
+/// The narrowest the prompt may be beside its buttons, in logical pixels. It fits about 25
+/// characters, few enough that a Session View a third of a laptop screen wide keeps one row,
+/// and enough that a line of the prompt holds a few words and nvim has room to move in.
+/// Narrower than that, the buttons go under the prompt.
+const MIN_PROMPT_WIDTH: f32 = 240.0;
+
+/// What the button that sends the prompt says.
+const SEND: &str = "Send";
+
+/// What the button that interrupts says.
+const INTERRUPT: &str = "Interrupt";
+
+/// What the button that asks for a Rebuild says.
+const REBUILD: &str = "Rebuild";
+
+/// The size of the buttons' words, in logical pixels, which is iced's default text size.
+const BUTTON_TEXT: f32 = 16.0;
 
 /// What the pill says that floats over the transcript while a question waits out of view.
 const WAITING: &str = "Waiting for your answer";
@@ -70,7 +107,21 @@ const QUEUED: &str =
 /// What the person is told when Queued Prompts come back to the prompt unsent.
 const WITHDRAWN: &str = "not sent: what you queued is back in the prompt";
 
-/// How often the sidebar redraws how long each Session has waited.
+/// What a window with no Panel left says, since nothing else is there to start a Session from.
+#[cfg(target_os = "macos")]
+const EMPTY: &str = "No Panels are open. Press Option-Return to open a Session View.";
+
+/// What a window with no Panel left says, since nothing else is there to start a Session from.
+#[cfg(not(target_os = "macos"))]
+const EMPTY: &str = "No Panels are open. Press Alt-Enter to open a Session View.";
+
+/// What the tab of an Empty Session View says.
+const NEW_SESSION_TAB: &str = "New Session";
+
+/// What the tab of a Sessions List says.
+const SESSIONS_TAB: &str = "Sessions";
+
+/// How often the Sessions List redraws how long each Session has waited.
 const TICK: Duration = Duration::from_secs(1);
 
 /// Builds the checkout of the Harness Source in the given directory for a Rebuild, ending in the
@@ -92,13 +143,38 @@ pub struct Opened {
     pub sender: ReportSender,
 }
 
+/// The Connections a new Session can start on, which the window offers in an Empty Session View
+/// before any Session is open to ask.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartingConnections {
+    /// The name of every Connection in settings, in order.
+    pub names: Vec<String>,
+    /// The name of the Connection a new Session starts on when no Session View with a Session
+    /// has had focus to take one from.
+    pub default: String,
+}
+
 /// Everything the window needs done to Sessions beyond itself.
 pub trait Sessions {
-    /// Readies the Session `start` asks for.
+    /// Readies the Session `start` asks for, on the Connection called `connection`, which the
+    /// Session then keeps. With no `connection`, the Session runs on the one it would anyway.
     ///
     /// # Errors
-    /// Fails if the Session cannot be readied.
-    fn open(&mut self, start: Start<'_>) -> Result<Opened>;
+    /// Fails if the Session cannot be readied, as when settings name no such Connection.
+    fn open(&mut self, start: Start<'_>, connection: Option<&str>) -> Result<Opened>;
+
+    /// Returns the Connections a new Session can start on.
+    fn connections(&self) -> StartingConnections;
+
+    /// Returns the Skills a new Session could run, which an Empty Session View checks a line
+    /// against before it starts a Session for it. They are found in the main checkout, so a
+    /// Skill that the new Session's worktree would lack still passes, and the Session refuses
+    /// it once started.
+    fn skills(&self) -> Vec<Skill>;
+
+    /// Returns whether the person wants to type into a real nvim, which an Empty Session View's
+    /// prompt does from the start if so.
+    fn wants_vim(&self) -> bool;
 
     /// Refuses, saying why, if archiving the Session with id `id` would lose work.
     ///
@@ -139,8 +215,10 @@ pub struct Relaunch {
 
 /// What the window opens with.
 pub struct Ready {
-    /// The Session to show first, which may also be one of `stored`.
-    pub first: Opened,
+    /// The Session to show first, which may also be one of `stored`. With none, the window
+    /// opens on the saved Layout as it was, or with no Layout saved, on an Empty Session View,
+    /// so that launching starts no Session.
+    pub first: Option<Opened>,
     /// The stored Sessions to list, which get an agent only once shown.
     pub stored: Vec<SessionSummary>,
     /// Where the window opens, archives and renames Sessions as the person asks.
@@ -151,6 +229,8 @@ pub struct Ready {
     /// to carry out once iced has torn the window down. Empty if the window closed for any other
     /// reason.
     pub relaunch: Arc<OnceLock<Relaunch>>,
+    /// Where the project's Layout is saved, which the window opens on and keeps up to date.
+    pub layout_file: LayoutFile,
 }
 
 /// The window, which takes the person's prompts for the Session on screen, shows the replies,
@@ -159,9 +239,10 @@ pub struct Window {
     /// The rules every open Session follows together, such as on the way to a Rebuild.
     harness: RunningHarness,
     /// Every Session the person can switch to, in no meaningful order.
-    views: Vec<SessionView>,
-    /// The position in `views` of the Session on screen.
-    shown: usize,
+    views: Vec<TrackedSession>,
+    /// The Panels the window is made of. The person can close any of them, so it may have no
+    /// Session View, or no Panel at all.
+    layout: Layout<Content>,
     /// Where Sessions are opened, archived and renamed.
     sessions: Box<dyn Sessions>,
     /// How the window builds `sstack-gui` for a Rebuild.
@@ -170,19 +251,52 @@ pub struct Window {
     building: Option<task::Handle>,
     /// Where the window leaves what to relaunch into, once a Rebuild is ready.
     relaunch: Arc<OnceLock<Relaunch>>,
-    /// Which part of the menu bar's menu is open.
-    menu: Menu,
+    /// The id of the Session the latest Rebuild was asked in, which stands in for the Session on
+    /// screen if the person closes every Session View before the Rebuild ends.
+    rebuild_asked_in: Option<String>,
+    /// Where the Layout is saved each time it changes, so that the next launch opens on it.
+    layout_file: LayoutFile,
+    /// Whether the person is dragging a border, from the first move of the pointer to the
+    /// release. The Layout is not saved meanwhile, whatever else happens, so that a drag is
+    /// written once.
+    dragging: bool,
 }
 
 /// Something that happened in the window, for [`Window::update`] to act on.
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// Something happened in this Content Panel. Unless it only reports how the Panel is laid
+    /// out or scrolled, or is a Layout key, the Panel takes focus before the window acts on it.
+    In(PanelId, Box<Message>),
+    /// The person clicked on this Content Panel, which gives it focus.
+    Focus(PanelId),
+    /// The person clicked a tab, which gives focus to this Content Panel, the one that had
+    /// focus last in the child the tab stands for, and so brings that child on show.
+    Tab(PanelId),
+    /// The person pressed a Layout key, which acts on the focused Panel.
+    Layout(LayoutKey),
+    /// The person dragged a border between two Panels of a Split Panel, which leaves focus
+    /// where it is.
+    Resize {
+        /// The border, as the person grabbed it.
+        border: Border,
+        /// Where the pointer is now, from the top left corner of the area the Layout fills.
+        to: Point,
+    },
+    /// The person let go of the border they were dragging. The Layout is saved only now, not
+    /// on each move of the pointer before.
+    Resized,
     /// The person changed the plain prompt.
     Edit(text_editor::Action),
     /// The person pressed a key while typing into nvim, which no widget kept for itself.
     Key(keyboard::Event),
-    /// The nvim of the Session with this id reported on what the person is typing.
-    Vim(String, VimEvent),
+    /// The person pressed a key that moves the cursor of the focused Sessions List, or chooses
+    /// the Session under it.
+    ListKey(ListKey),
+    /// The nvim of the prompt with this key reported on what the person is typing. The key
+    /// belongs to the prompt, not to a Session, so the reports find the prompt of an Empty
+    /// Session View, and that same prompt once it carries on into the view's Session.
+    Vim(u64, VimEvent),
     /// The clipboard was read for a paste into nvim, and held this, if it held text.
     Pasted(Option<String>),
     /// The window laid out the prompt that nvim edits at this size, in logical pixels.
@@ -232,14 +346,20 @@ pub enum Message {
         /// Whether the newest output is in view.
         at_end: bool,
     },
-    /// The person picked the Session with this id in the sidebar.
+    /// The person chose the Session with this id in a Sessions List, or in the list an Empty
+    /// Session View shows.
     Show(String),
-    /// The person asked for a new Session in its own worktree, as `/new` does.
+    /// The person asked for an Empty Session View whose Session will work in its own worktree,
+    /// as `/new` does.
     NewSession,
-    /// The person asked for a new Session in the main checkout, as `/new-main` does.
+    /// The person asked for an Empty Session View whose Session will work in the main checkout,
+    /// as `/new-main` does.
     NewMainSession,
     /// The person opened, closed or typed into the menu.
     Menu(MenuEvent),
+    /// The person chose this Panel Type from the dropdown in the focused Content Panel's bar,
+    /// to change that Content Panel to it in place.
+    ChangePanelType(PanelType),
     /// The person confirmed the name typed into the menu's Rename field, as `/rename` does.
     Renamed,
     /// The person chose the Connection with this name for the Session on screen, as
@@ -248,10 +368,6 @@ pub enum Message {
     /// The person asked to put the Session on screen away, as `/archive` does, which refuses if
     /// that would lose work.
     Archive,
-    /// The person asked for the Session after the one on screen in the sidebar.
-    NextSession,
-    /// The person asked for the Session before the one on screen in the sidebar.
-    PreviousSession,
     /// The person asked for the Session that has waited longest for them.
     LongestWaiting,
     /// Time passed, so how long each Session has waited needs redrawing.
@@ -259,8 +375,14 @@ pub enum Message {
 }
 
 impl Window {
-    /// Opens the window on the readied Sessions, showing the first and carrying on every Turn an
-    /// earlier run left parked.
+    /// Opens the window on the readied Sessions and the saved Layout, starts an agent for the
+    /// Session of every Session View in it, and carries on every Turn an earlier run left
+    /// parked. A first Session comes on screen as choosing it would put it there. With no
+    /// Layout saved, or one that cannot be read, the window opens on a Sessions List beside a
+    /// Session View of the first Session, or beside an Empty Session View if there is no first.
+    ///
+    /// Opening writes nothing. The file is written once the Layout changes from what the window
+    /// opened on, so a file that cannot be read stays as it is until then.
     ///
     /// Must be called inside a Tokio runtime, which runs the Sessions' Turns.
     pub fn open(ready: Ready) -> Self {
@@ -270,125 +392,411 @@ impl Window {
             sessions,
             build,
             relaunch,
+            layout_file,
         } = ready;
-        let mut views: Vec<SessionView> = stored.into_iter().map(SessionView::stored).collect();
-        let found = views
-            .iter()
-            .position(|view| view.path() == first.run.session);
-        let shown = found.unwrap_or(views.len());
-        match views.get_mut(shown) {
-            Some(view) => view.attach(first),
-            None => views.push(SessionView::opened(first)),
-        }
         let mut window = Self {
             harness: RunningHarness::default(),
-            views,
-            shown,
+            views: stored.into_iter().map(TrackedSession::stored).collect(),
+            layout: Layout::new(),
             sessions,
             build,
             building: None,
             relaunch,
-            menu: Menu::Closed,
+            rebuild_asked_in: None,
+            layout_file,
+            dragging: false,
         };
+        let first = first.map(|first| window.adopt(first));
+        match window.layout_file.read() {
+            Some(saved) => window.restore_layout(saved, first),
+            None => window.open_default_layout(first),
+        }
+        window.open_shown_sessions();
         window.continue_parked();
+        let opened_on = window.layout.saved(SavedContent::of);
+        window.layout_file.settle(opened_on);
         window
     }
 
-    /// Acts on `message`, returning what iced should do next.
+    /// Adds `first`, the Session the window opens with, to the Sessions it has, as one of the
+    /// stored Sessions if it is among them, and returns its position in `views`.
+    fn adopt(&mut self, first: Opened) -> usize {
+        let found = (self.views.iter()).position(|view| view.path() == first.run.session);
+        if let Some(index) = found {
+            self.views[index].attach(first, None);
+            index
+        } else {
+            self.views.push(TrackedSession::opened(first, None));
+            self.views.len() - 1
+        }
+    }
+
+    /// Puts in place the Layout that `saved` describes, as far as the Sessions and Connections
+    /// it names are still there, then puts the Session at position `first` in `views` on
+    /// screen, if there is one, as choosing it would. A Session View whose Session the window
+    /// no longer has, such as one archived since, is left out as if it had been closed.
+    fn restore_layout(&mut self, saved: Saved<SavedContent>, first: Option<usize>) {
+        let mut still_there = StillThere {
+            sessions: self.views.iter().map(|view| view.id().to_owned()).collect(),
+            connections: self.sessions.connections(),
+            vim: self.sessions.wants_vim(),
+            runnable: self.runnable(),
+        };
+        self.layout = Layout::restored(saved, |content| content.restored(&mut still_there));
+        if let Some(first) = first {
+            self.put_on_screen(first);
+        }
+    }
+
+    /// Opens the Layout a window starts with when none is saved: a Sessions List beside a
+    /// Session View of the Session at position `first` in `views`, or beside an Empty Session
+    /// View if there is no first.
+    fn open_default_layout(&mut self, first: Option<usize>) {
+        let list = self.layout.open(Content::sessions_list(), None);
+        match first {
+            Some(first) => self.put_on_screen(first),
+            None => {
+                let _ = self.open_unstarted(Place::Worktree);
+            }
+        }
+        self.layout.set_share(list, LIST_SHARE);
+    }
+
+    /// Starts an agent for the Session of every Session View, as showing the Session would. A
+    /// Session that cannot open keeps its Session View, and the person is told why.
+    fn open_shown_sessions(&mut self) {
+        let contents = self.layout.contents().into_iter();
+        let shown = contents.filter_map(|(_, content)| content.viewing());
+        let indexes: Vec<usize> = shown
+            .filter_map(|viewing| self.position(&viewing.session))
+            .collect();
+        for index in indexes {
+            if let Err(error) = self.ensure_agent(index, None) {
+                let _ = self.notice(format!("could not open the Session: {error}"));
+            }
+        }
+    }
+
+    /// Acts on `message`, returning what iced should do next. Whatever changed, the cursor of
+    /// each Sessions List then rests where it belongs, as [`Self::settle_cursors`] says, and the
+    /// Layout is saved if it changed, except while the person drags a border.
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.act(message);
+        self.settle_cursors();
+        if !self.dragging {
+            self.save_layout();
+        }
+        task
+    }
+
+    /// Writes the Layout to its file if it changed since it was last written, or since the
+    /// window opened. If that fails, the person is told why, and the next change tries again.
+    fn save_layout(&mut self) {
+        let saved = self.layout.saved(SavedContent::of);
+        if let Err(error) = self.layout_file.save(saved) {
+            let _ = self.notice(format!("could not save the Layout: {error}"));
+        }
+    }
+
+    /// Acts on `message`, returning what iced should do next.
+    fn act(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Edit(action) => {
-                self.view_mut().edit(action);
+            Message::In(panel, message) => self.within(panel, *message),
+            Message::Focus(panel) => {
+                self.layout.focus(panel);
                 Task::none()
             }
+            Message::Tab(panel) => {
+                self.change_layout(|layout| layout.focus(panel));
+                self.keyboard_to_focused()
+            }
+            Message::Layout(key) => self.rearrange(key),
+            Message::Resize { border, to } => {
+                self.dragging = true;
+                self.layout.drag(border, to);
+                Task::none()
+            }
+            Message::Resized => {
+                self.dragging = false;
+                Task::none()
+            }
+            Message::Edit(action) => self.recent_prompt_do(|prompt| prompt.perform(action)),
             Message::Key(event) => self.key(&event),
-            Message::Vim(id, event) => self.vim(&id, event),
-            Message::Pasted(pasted) => {
-                self.view_ref().prompt.paste(pasted);
-                Task::none()
-            }
-            Message::PromptResized(size) => {
-                self.view_mut().prompt.resized(size);
-                Task::none()
-            }
+            Message::ListKey(key) => self.list_key(key),
+            Message::Vim(key, event) => self.vim(key, event),
+            Message::Pasted(pasted) => self.recent_prompt_do(|prompt| prompt.paste(pasted)),
+            Message::PromptResized(size) => self.recent_prompt_do(|prompt| prompt.resized(size)),
             Message::Submit => self.submit(),
             Message::Report(id, report) => self.report(&id, &report),
-            Message::Scrolled { at_end } => {
-                self.view_mut().scrolled(at_end);
-                Task::none()
-            }
-            Message::Answer(answer) => {
-                self.view_mut().answer(answer);
-                Task::none()
-            }
+            Message::Scrolled { at_end } => self.on_screen_do(|view| view.scrolled(at_end)),
+            Message::Answer(answer) => self.on_screen_do(|view| view.answer(answer)),
             Message::OpenLink(uri) => self.open_link(&uri),
             Message::Copy(words) => clipboard::write(words),
             message @ (Message::Choose { .. }
             | Message::Write { .. }
             | Message::SendAnswers
-            | Message::Decline) => {
-                self.questions(message);
-                Task::none()
-            }
+            | Message::Decline) => self.on_screen_do(|view| answer_questions(view, message)),
             Message::JumpToEnd => self.jump_to_end(),
             Message::Interrupt => self.interrupt(),
             Message::Built(built) => self.built(built),
             Message::Rebuild => self.command("/rebuild --worktree"),
             Message::CloseRequested => self.close(),
-            Message::Menu(event) => self.menu(event),
+            Message::Menu(event) => self.menu_event(event),
+            Message::ChangePanelType(panel_type) => self.change_panel_type(panel_type),
             Message::Renamed => self.renamed(),
             message => self.switch(message),
         }
     }
 
+    /// Acts on `message`, which came from the Content Panel `panel`. What only reports how a
+    /// Session View is scrolled or laid out goes to that Session View wherever focus is, since
+    /// it happens without the person, as when a transcript follows its newest output. Anything
+    /// else is the person's doing, so `panel` takes focus first. The exception is a Layout key,
+    /// which acts on the Panel that already has focus, the one the outline is around, even if
+    /// the prompt of another Panel had the keyboard.
+    fn within(&mut self, panel: PanelId, message: Message) -> Task<Message> {
+        let viewing = self.layout.content(panel).and_then(Content::viewing);
+        let session = viewing.and_then(|viewing| self.position(&viewing.session));
+        match (message, session) {
+            (Message::Scrolled { at_end }, Some(index)) => self.views[index].scrolled(at_end),
+            (Message::PromptResized(size), _) => {
+                if let Some(prompt) = self.prompt_mut(panel) {
+                    prompt.resized(size);
+                }
+            }
+            (Message::Layout(key), _) => return self.rearrange(key),
+            (message, _) => {
+                self.layout.focus(panel);
+                return self.update(message);
+            }
+        }
+        Task::none()
+    }
+
+    /// Returns the prompt of the Session View `panel`, which is its Session's prompt, or an
+    /// Empty Session View's own. Returns nothing if `panel` is no Session View.
+    fn prompt(&self, panel: PanelId) -> Option<&Input> {
+        match self.layout.content(panel)? {
+            Content::SessionView(viewing) => {
+                Some(&self.views[self.position(&viewing.session)?].prompt)
+            }
+            Content::EmptySessionView(unstarted) => Some(&unstarted.prompt),
+            Content::SessionsList(_) => None,
+        }
+    }
+
+    /// Returns the prompt of the Session View `panel`, to change it, as [`Self::prompt`] does.
+    fn prompt_mut(&mut self, panel: PanelId) -> Option<&mut Input> {
+        let viewing = self.layout.content(panel).and_then(Content::viewing);
+        match viewing.and_then(|viewing| self.position(&viewing.session)) {
+            Some(index) => Some(&mut self.views[index].prompt),
+            None => (self.layout.content_mut(panel))
+                .and_then(Content::unstarted_mut)
+                .map(|unstarted| &mut unstarted.prompt),
+        }
+    }
+
+    /// Returns the prompt of the Session View that had focus last, where what the person types
+    /// goes, if the Layout has a Session View.
+    fn recent_prompt(&self) -> Option<&Input> {
+        self.prompt(self.layout.recent(Content::is_view)?)
+    }
+
+    /// Does `act` to the prompt of the Session View that had focus last, or nothing if the
+    /// Layout has no Session View, returning the task that has nothing more for iced to do.
+    fn recent_prompt_do(&mut self, act: impl FnOnce(&mut Input)) -> Task<Message> {
+        if let Some(prompt) = self.recent_prompt_mut() {
+            act(prompt);
+        }
+        Task::none()
+    }
+
+    /// Returns the prompt of the Session View that had focus last, to change it, as
+    /// [`Self::recent_prompt`] does.
+    fn recent_prompt_mut(&mut self) -> Option<&mut Input> {
+        let panel = self.layout.recent(Content::is_view)?;
+        self.prompt_mut(panel)
+    }
+
+    /// Does to the Layout what the Layout key `key` asks, then gives the keyboard to the prompt
+    /// of the focused Panel, so that what the person types next goes where the outline is.
+    fn rearrange(&mut self, key: LayoutKey) -> Task<Message> {
+        self.change_layout(|layout| match key {
+            LayoutKey::Focus(direction) => layout.focus_toward(direction),
+            LayoutKey::Move(direction) => layout.move_toward(direction),
+            LayoutKey::Split(axis) => layout.split(axis),
+            LayoutKey::Arrange(kind) => layout.arrange(kind),
+            LayoutKey::ToggleSplit => layout.toggle_split(),
+            LayoutKey::FocusParent => layout.focus_parent(),
+            LayoutKey::Close => close_focused(layout),
+        });
+        self.keyboard_to_focused()
+    }
+
+    /// Makes `change` to the Layout, then notes that the person has seen every Session whose
+    /// Session View came on show by it, as a tab does when the tab beside it closes.
+    fn change_layout(&mut self, change: impl FnOnce(&mut Layout<Content>)) {
+        let before = self.sessions_on_show();
+        change(&mut self.layout);
+        let after = self.sessions_on_show();
+        for index in after.into_iter().filter(|index| !before.contains(index)) {
+            self.views[index].seen();
+        }
+    }
+
+    /// Returns the position in `views` of each Session whose Session View is on show.
+    fn sessions_on_show(&self) -> Vec<usize> {
+        let contents = self.layout.contents().into_iter();
+        let on_show = contents.filter(|(panel, _)| self.layout.on_show(*panel));
+        let sessions = on_show.filter_map(|(_, content)| content.viewing());
+        sessions
+            .filter_map(|viewing| self.position(&viewing.session))
+            .collect()
+    }
+
+    /// Returns the task that gives the keyboard to the plain prompt of the focused Panel, if it
+    /// is a Session View with one, and takes it from every other widget.
+    fn keyboard_to_focused(&self) -> Task<Message> {
+        let focused = self.layout.focused();
+        focused.map_or_else(Task::none, |panel| operation::focus(Part::Prompt.id(panel)))
+    }
+
     /// Renames the Session on screen to what the person typed into the menu's Rename field, as
     /// `/rename` does, and closes the menu.
     fn renamed(&mut self) -> Task<Message> {
-        let Menu::Renaming(name) = std::mem::take(&mut self.menu) else {
+        let Menu::Renaming(name) = self.take_menu() else {
             return Task::none();
         };
         self.command(&format!("/rename {name}"))
     }
 
-    /// Acts on what the person did to the menu itself, focusing the Rename field once it shows.
-    fn menu(&mut self, event: MenuEvent) -> Task<Message> {
+    /// Acts on what the person did to the menu itself, in the bar of the Content Panel that
+    /// [`Self::menu_panel`] gives, focusing the Rename field once it shows. Does nothing if no
+    /// Content Panel is left to have a menu. An Empty Session View has no Session to rename, so
+    /// it never shows the Rename field, and a Sessions List never opens the Session menu.
+    fn menu_event(&mut self, event: MenuEvent) -> Task<Message> {
+        let Some(panel) = self.menu_panel() else {
+            return Task::none();
+        };
         let renaming = event == MenuEvent::Rename;
-        let menu = std::mem::take(&mut self.menu);
-        let view = self.view_ref();
-        self.menu = menu.after(event, || view.known_name().unwrap_or_default());
+        let name = self.on_screen().map(TrackedSession::known_name);
+        if renaming && name.is_none() {
+            return Task::none();
+        }
+        let menu = self
+            .take_menu()
+            .after(event, || name.flatten().unwrap_or_default());
+        self.set_menu(menu);
         if renaming {
-            operation::focus(menu::RENAME)
+            operation::focus(Part::Rename.id(panel))
         } else {
             Task::none()
         }
+    }
+
+    /// Returns the Session View that had focus last, whose Session is the one on screen.
+    /// Returns nothing if that Session View is an Empty Session View.
+    fn viewing(&self) -> Option<&Viewing> {
+        let panel = self.layout.recent(Content::is_view)?;
+        self.layout.content(panel)?.viewing()
+    }
+
+    /// Returns the focused Panel, if it is a Content Panel.
+    fn focused_content(&self) -> Option<PanelId> {
+        let focused = self.layout.focused();
+        focused.filter(|panel| self.layout.content(*panel).is_some())
+    }
+
+    /// Returns the Content Panel whose menu the person is using: the focused Panel, or with
+    /// focus on a Panel with children inside it, the Session View that had focus last. A click
+    /// in a Content Panel's bar gives that Panel focus first, so it is the one.
+    fn menu_panel(&self) -> Option<PanelId> {
+        let recent = || self.layout.recent(Content::is_view);
+        self.focused_content().or_else(recent)
+    }
+
+    /// Returns which part of the menu is open in the Content Panel that [`Self::menu_panel`]
+    /// gives.
+    fn open_menu(&self) -> &Menu {
+        /// What is open where there is no menu.
+        static CLOSED: Menu = Menu::Closed;
+        let content = self
+            .menu_panel()
+            .and_then(|panel| self.layout.content(panel));
+        content.map_or(&CLOSED, Content::menu)
+    }
+
+    /// Opens `menu` in the Content Panel that [`Self::menu_panel`] gives, in place of what was
+    /// open. A Sessions List has no Session menu, so asked to open a part of it, it keeps what
+    /// it had.
+    fn set_menu(&mut self, menu: Menu) {
+        let content = self
+            .menu_panel()
+            .and_then(|panel| self.layout.content_mut(panel));
+        let offered = content.filter(|content| content.is_view() || !menu.session_open());
+        if let Some(content) = offered {
+            *content.menu_mut() = menu;
+        }
+    }
+
+    /// Closes the menu in the Content Panel that [`Self::menu_panel`] gives, returning what was
+    /// open.
+    fn take_menu(&mut self) -> Menu {
+        let open = self.open_menu().clone();
+        self.set_menu(Menu::Closed);
+        open
+    }
+
+    /// Closes the menu of every Content Panel.
+    fn close_menus(&mut self) {
+        let contents = self.layout.contents().into_iter();
+        let panels: Vec<PanelId> = contents.map(|(panel, _)| panel).collect();
+        for panel in panels {
+            if let Some(content) = self.layout.content_mut(panel) {
+                *content.menu_mut() = Menu::Closed;
+            }
+        }
+    }
+
+    /// Changes the focused Content Panel to show `panel_type`, in place, and closes its menu.
+    /// The Panel keeps its place in the Layout, its share of the room and focus, and the
+    /// returned task gives the keyboard to its prompt if it has one now. Choosing the Panel
+    /// Type it has already changes nothing else.
+    ///
+    /// A Session View that becomes a Sessions List lets go of its Session as closing it would,
+    /// and the Session stays open and listed. An Empty Session View loses its Draft. A Sessions
+    /// List becomes an Empty Session View like the one `/new` opens.
+    fn change_panel_type(&mut self, panel_type: PanelType) -> Task<Message> {
+        let Some(panel) = self.focused_content() else {
+            return Task::none();
+        };
+        self.set_menu(Menu::Closed);
+        let shown = self.layout.content(panel).map(Content::panel_type);
+        if shown == Some(panel_type) {
+            return Task::none();
+        }
+        let content = match panel_type {
+            PanelType::SessionsList => Content::sessions_list(),
+            PanelType::SessionView => self.unstarted_content(Place::Worktree),
+        };
+        if let Some(shown) = self.layout.content_mut(panel) {
+            *shown = content;
+        }
+        self.keyboard_to_focused()
     }
 
     /// Opens the link at `uri` in the person's browser if it is a web address, telling them in
     /// the transcript if that failed. Any other link, such as a path in the Workspace, does
     /// nothing, since the window has nowhere to show it yet.
     fn open_link(&mut self, uri: &str) -> Task<Message> {
-        if let Some(failure) = open_web_link(uri, |uri: &str| opener::open_browser(uri)) {
-            self.view_mut().notice(failure);
-        }
-        Task::none()
-    }
-
-    /// Acts on what the person did to the model's open Questions in the Session on screen.
-    fn questions(&mut self, message: Message) {
-        let view = self.view_mut();
-        match message {
-            Message::Choose { question, row } => view.choose(question, row),
-            Message::Write { question, words } => view.write(question, words),
-            Message::SendAnswers => view.send_answers(),
-            Message::Decline => view.decline(),
-            _ => {}
-        }
+        let failure = open_web_link(uri, |uri: &str| opener::open_browser(uri));
+        failure.map_or_else(Task::none, |failure| self.notice(failure))
     }
 
     /// Acts on a request to show another Session, to start a new one, or to change the one on
-    /// screen from the menu. Choosing something from the menu, or another Session from the
-    /// sidebar, closes the menu. Nothing else does, so that passing time and keys pressed
-    /// elsewhere leave it open.
+    /// screen from the menu. Choosing something from a menu, or another Session from a Sessions
+    /// List, closes every menu. Nothing else does, so that passing time and keys pressed
+    /// elsewhere leave them open.
     fn switch(&mut self, message: Message) -> Task<Message> {
         let chosen = matches!(
             message,
@@ -399,50 +807,140 @@ impl Window {
                 | Message::SwitchConnection(_)
         );
         if chosen {
-            self.menu = Menu::Closed;
+            self.close_menus();
         }
         match message {
             Message::Show(id) => self.show_id(&id),
-            Message::NewSession => self.command("/new"),
-            Message::NewMainSession => self.command("/new-main"),
+            Message::NewSession => self.general_command("/new"),
+            Message::NewMainSession => self.general_command("/new-main"),
             Message::Archive => self.command("/archive"),
             Message::SwitchConnection(name) => self.command(&format!("/connection {name}")),
-            Message::NextSession => self.step(1),
-            Message::PreviousSession => self.step(-1),
             Message::LongestWaiting => self.show_longest_waiting(),
             _ => Task::none(),
         }
     }
 
-    /// Draws the window: the sidebar, and the Session on screen beside it.
+    /// Draws the window: every Content Panel of the Layout, in the room the Layout gives it,
+    /// and the tab bar of every Tab Panel across its top.
     ///
     /// iced keeps what each widget remembers, such as how far the transcript is scrolled, by the
     /// widget's place and kind in the tree this returns. A widget that moves, or whose parent
     /// becomes another kind of widget, starts over with nothing remembered. So whatever comes
-    /// and goes in the window takes a place of its own that is always there, empty while it is
-    /// not shown, and never wraps or shifts what is around it.
+    /// and goes in a Content Panel takes a place of its own that is always there, empty while it
+    /// is not shown, and never wraps or shifts what is around it. The Content Panels themselves
+    /// do move, and tab bars come and go with Tab Panels, so [`Tiles`] tells each apart by the
+    /// Panel it belongs to instead.
+    ///
+    /// A Layout with no Panel left draws one line that says how to start a Session.
     pub fn view(&self) -> Element<'_, Message> {
+        if self.layout.root().is_none() {
+            return container(text(EMPTY)).center(Fill).into();
+        }
+        let panels = self.layout.contents().into_iter().map(|(panel, content)| {
+            let drawn = match content {
+                Content::SessionsList(listed) => sessions_list::view(self.listing(), listed, panel),
+                Content::SessionView(viewing) => self.session_view(panel, viewing),
+                Content::EmptySessionView(unstarted) => self.empty_session_view(panel, unstarted),
+            };
+            let within = drawn.map(move |message| Message::In(panel, Box::new(message)));
+            let focusing = mouse_area(within).on_press(Message::Focus(panel));
+            (panel, focusing.into())
+        });
+        let bars = self.layout.tab_panels().into_iter();
+        let bars = bars.map(|panel| (panel, self.tab_bar(panel)));
+        let tiles = Tiles::new(panels.chain(bars), |area| self.placed(area))
+            .outlined(|area| self.outline(area))
+            .resizable(
+                |area, at| self.layout.border_at(room(area), at),
+                |border, to| Message::Resize { border, to },
+            )
+            .on_release(|| Message::Resized);
+        container(tiles).padding(SPACING).into()
+    }
+
+    /// Returns where each Content Panel on show goes when the Layout fills `area`, and where
+    /// the tab bar of each Tab Panel on show goes, told apart by its Tab Panel.
+    fn placed(&self, area: Rect) -> Vec<Placed> {
+        let mut placed = self.layout.place(room(area));
+        placed.extend(self.layout.tab_bars(room(area)));
+        placed
+    }
+
+    /// Returns the rectangle the outline of the focused Panel is drawn along when the Layout
+    /// fills `area`, whatever the Panel's level in the Layout. It lies outside the Panel, in
+    /// the room that separates Panels and surrounds the Layout, so it takes none from a Panel.
+    fn outline(&self, area: Rect) -> Option<Rect> {
+        let focused = self.layout.focused_rect(room(area))?;
+        Some(focused.inflate(OUTSET, OUTSET))
+    }
+
+    /// Draws the tab bar of the Tab Panel `panel`, as [`Self::tabs`] describes it.
+    fn tab_bar(&self, panel: PanelId) -> Element<'static, Message> {
+        tab_bar::view(self.tabs(panel))
+    }
+
+    /// Returns the tabs of the Tab Panel `panel`, one for each child, each named after the
+    /// Content Panel in the child that had focus last and marked if a Session in the child
+    /// waits for an answer.
+    fn tabs(&self, panel: PanelId) -> Vec<tab_bar::Tab> {
+        let tabs = self.layout.tabs(panel).into_iter().map(|tab| tab_bar::Tab {
+            recent: tab.recent,
+            name: self.panel_name(tab.recent),
+            others: tab.contents.len().saturating_sub(1),
+            waiting: tab
+                .contents
+                .iter()
+                .any(|panel| self.waits_for_answer(*panel)),
+            shown: tab.shown,
+        });
+        tabs.collect()
+    }
+
+    /// Returns what the Content Panel `panel` is called on a tab: a Session View's Session
+    /// Name as the Sessions List shows it, or the name of its Panel Type for any other.
+    fn panel_name(&self, panel: PanelId) -> String {
+        match self.layout.content(panel) {
+            Some(Content::SessionView(viewing)) => self.position(&viewing.session).map_or_else(
+                || sstack::session::listed_name(None),
+                |index| self.views[index].listed_name(),
+            ),
+            Some(Content::EmptySessionView(_)) => NEW_SESSION_TAB.to_owned(),
+            _ => SESSIONS_TAB.to_owned(),
+        }
+    }
+
+    /// Returns whether the Content Panel `panel` is a Session View whose Session waits for the
+    /// person to answer a question.
+    fn waits_for_answer(&self, panel: PanelId) -> bool {
+        let viewing = self.layout.content(panel).and_then(Content::viewing);
+        let index = viewing.and_then(|viewing| self.position(&viewing.session));
+        index.is_some_and(|index| self.views[index].activity() == sessions_list::Activity::Blocked)
+    }
+
+    /// Returns what every Sessions List shows: every Session in queue order, with the one on
+    /// screen marked, if there is one. With an Empty Session View the Session View that had
+    /// focus last, no Session is marked.
+    fn listing(&self) -> sessions_list::Listing {
         let now = SystemTime::now();
         let queue = self.queue();
         let rows: Vec<_> = queue
             .iter()
             .map(|index| self.views[*index].row(now))
             .collect();
-        let on_screen = queue.iter().position(|index| *index == self.shown);
-        let sidebar = sidebar::view(rows, on_screen.unwrap_or_default());
-        row![sidebar, self.session_view()]
-            .padding(SPACING)
-            .spacing(SPACING)
-            .into()
+        let shown = self.shown();
+        let on_screen = queue.iter().position(|index| Some(*index) == shown);
+        sessions_list::Listing { rows, on_screen }
     }
 
-    /// Draws the Session on screen: its bar with the Session menu, its transcript with any
-    /// questions for the person, what the Running Harness is doing on its way out, and the prompt
-    /// with its buttons. A pill floats over the bottom of the transcript while a question waits
-    /// out of view. An open menu hangs from the bar over the transcript, and a click on the
-    /// transcript outside it closes it.
-    fn session_view(&self) -> Element<'_, Message> {
-        let view = self.view_ref();
+    /// Draws the Session View `viewing`, which is the Content Panel `panel`: its bar with the
+    /// Panel Type dropdown and the Session menu, its transcript with any questions for the person, what the Running Harness
+    /// is doing on its way out, and the prompt with its buttons. A pill floats over the bottom
+    /// of the transcript while a question waits out of view. An open menu hangs from the bar
+    /// over the transcript, and a click on the transcript outside it closes it.
+    fn session_view<'a>(&'a self, panel: PanelId, viewing: &'a Viewing) -> Element<'a, Message> {
+        let Some(view) = self.views.iter().find(|view| view.id() == viewing.session) else {
+            return space().into();
+        };
         let handlers = Handlers {
             answer: Message::Answer,
             open: Message::OpenLink,
@@ -455,99 +953,211 @@ impl Window {
             },
         };
         let transcript = scrollable(view.transcript.view(&handlers))
-            .id(TRANSCRIPT)
+            .id(Part::Transcript.id(panel))
             .on_scroll(|viewport| Message::Scrolled {
                 at_end: at_end(&viewport),
             })
             .height(Fill)
             .width(Fill);
-        let open = self.menu != Menu::Closed;
+        let open = viewing.menu != Menu::Closed;
         let connections = view.connections();
         let current = connections.map(Connections::current);
         let offer = menu::Offer {
             archivable: !view.state().in_turn(),
+            renamable: true,
             connections: connections.map_or_default(Connections::names),
             current,
-        };
-        let outside: Element<'_, Message> = if open {
-            mouse_area(space().width(Fill).height(Fill))
-                .on_press(Message::Menu(MenuEvent::Close))
-                .into()
-        } else {
-            space().into()
+            rename: Part::Rename.id(panel),
         };
         let transcript = stack![
             transcript,
             waiting_pill(view).unwrap_or_else(|| space().into()),
-            outside,
-            opaque(menu::dropdown(&self.menu, &offer)),
+            click_outside(open),
+            opaque(menu::dropdown(&viewing.menu, &offer)),
         ];
-        let prompt = match &view.prompt {
-            Input::Plain(content) => text_editor(content)
-                .id(PROMPT)
-                .placeholder("Say something, or type a / command")
-                .on_action(Message::Edit)
-                .key_binding(prompt_binding)
-                .into(),
-            Input::Vim(vim) => vim.view(),
+        let prompt = PromptRow {
+            prompt: &view.prompt,
+            panel,
+            placeholder: "Say something, or type a / command",
+            session: Some(view),
         };
-        let suggestions = match &view.prompt {
-            Input::Plain(_) => None,
-            Input::Vim(vim) => vim.suggestions_view(),
-        };
-        let send = button("Send").on_press(Message::Submit);
-        let draining = self.harness.phase().is_draining();
-        let interruptible = view.state().in_turn() || draining;
-        let interrupt =
-            button("Interrupt").on_press_maybe(interruptible.then_some(Message::Interrupt));
-        let rebuild = button("Rebuild").on_press_maybe((!draining).then_some(Message::Rebuild));
+        column![
+            menu::session_bar(&viewing.menu, current),
+            transcript,
+            self.prompt_row(prompt)
+        ]
+        .spacing(SPACING)
+        .width(Fill)
+        .into()
+    }
+
+    /// Draws what goes under the transcript of a Session View: what the Running Harness is doing
+    /// on its way out, the Human Commands and Skills that fit a name typed after `/` in nvim,
+    /// and the prompt with its buttons, arranged by the width the Session View has, as
+    /// [`Self::arranged`] says.
+    ///
+    /// Every Session View draws this in the same place, so that an Empty Session View's prompt
+    /// keeps the keyboard as it gets its Session. The suggestions keep a slot of their own that
+    /// is empty while none fit, so that the prompt stays in the same place in the tree as they
+    /// come and go, and keeps its keyboard and nvim's measured width (ADR-0014).
+    fn prompt_row<'a>(&'a self, prompt: PromptRow<'a>) -> Element<'a, Message> {
         let progress: Element<'_, Message> = progress(self.harness.phase())
             .map_or_else(|| space().into(), |words| text(words).into());
-        let mut body = column![menu::bar(current, open), transcript, progress];
-        if let Some(suggestions) = suggestions {
-            body = body.push(suggestions);
-        }
-        body.push(row![prompt, send, interrupt, rebuild].spacing(SPACING))
+        let suggestions: Element<'_, Message> = prompt.prompt.suggestions_view().map_or_else(
+            || space().into(),
+            |list| {
+                container(list)
+                    .padding(Padding::ZERO.bottom(SPACING))
+                    .into()
+            },
+        );
+        let arranged = responsive(move |size| self.arranged(&prompt, size.width)).height(Shrink);
+        column![progress, column![suggestions, arranged]]
             .spacing(SPACING)
-            .width(Fill)
             .into()
     }
 
-    /// Returns the window's title, which gives the Session Name of the Session on screen.
-    pub fn title(&self) -> String {
-        window_title(self.view_ref().known_name().as_deref())
+    /// Draws `prompt` with its buttons in `width` logical pixels: the buttons beside the prompt
+    /// if that leaves the prompt [`MIN_PROMPT_WIDTH`], and otherwise on a row of their own
+    /// under it, with the prompt as wide as the Session View.
+    ///
+    /// Both arrangements put the prompt in the same place in the tree, the first child of a row
+    /// that is the first child of a column, with the buttons or an empty space around it. So
+    /// the prompt keeps its keyboard, its cursor and nvim's measured width as a Session View
+    /// grows and shrinks across the line (ADR-0014).
+    fn arranged<'a>(&'a self, prompt: &PromptRow<'a>, width: f32) -> Element<'a, Message> {
+        let field = prompt
+            .prompt
+            .view(Part::Prompt.id(prompt.panel), prompt.placeholder);
+        let buttons = self.buttons(prompt.session);
+        let (beside, below, gaps) = if width < MIN_PROMPT_WIDTH + buttons_width() {
+            (space().into(), buttons, (0.0, SPACING))
+        } else {
+            (buttons, space().into(), (SPACING, 0.0))
+        };
+        column![row![field, beside].spacing(gaps.0), below]
+            .spacing(gaps.1)
+            .into()
     }
 
-    /// Returns where every open Session's reports come from, with the keys, requests to close
-    /// and passing time that the window acts on. While the person types into nvim in the Session
-    /// on screen, every key goes to the window, to pass on to nvim, unless the menu is open, whose
-    /// Rename field takes the keys then.
+    /// Draws the Send, Interrupt and Rebuild buttons side by side. Interrupt and Rebuild act on
+    /// `session`, the Session the Session View shows, which an Empty Session View has none of
+    /// yet, so it cannot be rebuilt and has only a drain to interrupt.
+    fn buttons(&self, session: Option<&TrackedSession>) -> Element<'_, Message> {
+        let send = button(SEND).on_press(Message::Submit);
+        let draining = self.harness.phase().is_draining();
+        let interruptible = session.is_some_and(|view| view.state().in_turn()) || draining;
+        let interrupt =
+            button(INTERRUPT).on_press_maybe(interruptible.then_some(Message::Interrupt));
+        let rebuildable = session.is_some() && !draining;
+        let rebuild = button(REBUILD).on_press_maybe(rebuildable.then_some(Message::Rebuild));
+        row![send, interrupt, rebuild].spacing(SPACING).into()
+    }
+
+    /// Returns the window's title, which gives the Session Name of the Session on screen, or
+    /// names no Session if none is on screen.
+    pub fn title(&self) -> String {
+        let name = self.on_screen().and_then(TrackedSession::known_name);
+        window_title(name.as_deref())
+    }
+
+    /// Returns where every open Session's reports come from, and those of every nvim the person
+    /// types into, with the keys, requests to close and passing time that the window acts on.
+    /// The keys no widget kept go where [`Self::key_route`] says.
     ///
     /// The window hears a request to close only if iced is told not to exit on one itself.
     pub fn subscription(&self) -> Subscription<Message> {
-        let reports = self.views.iter().map(SessionView::subscription);
-        let typing_into_nvim = matches!(self.view_ref().prompt, Input::Vim(_));
-        let keys = if typing_into_nvim && self.menu == Menu::Closed {
-            keyboard::listen().filter_map(pressed)
-        } else {
-            keyboard::listen().filter_map(|event| shortcut(&event))
+        let reports = self.views.iter().map(TrackedSession::subscription);
+        let unstarted = self.layout.contents().into_iter();
+        let unstarted = unstarted.filter_map(|(_, content)| content.unstarted());
+        let unstarted = unstarted.map(|unstarted| unstarted.prompt.subscription());
+        let keys = match self.key_route() {
+            KeyRoute::List => keyboard::listen().filter_map(|event| in_list(&event)),
+            KeyRoute::Nvim => keyboard::listen().filter_map(pressed),
+            KeyRoute::Window => keyboard::listen().filter_map(|event| shortcut(&event)),
         };
         let window = [
             keys,
             window::close_requests().map(|_| Message::CloseRequested),
             time::every(TICK).map(|_| Message::Tick),
         ];
-        Subscription::batch(reports.chain(window))
+        Subscription::batch(reports.chain(unstarted).chain(window))
     }
 
-    /// Returns the Session on screen.
-    fn view_ref(&self) -> &SessionView {
-        &self.views[self.shown]
+    /// Returns where the keys that no widget kept go, which the focused Panel decides. A focused
+    /// Sessions List takes the keys that move its cursor. Otherwise, while the person types into
+    /// nvim in the Session View that had focus last, every key goes to nvim. Either way, while
+    /// the focused Content Panel's menu is open only the window's own keys reach the window, so
+    /// that the Rename field takes the rest. No key meant for a focused Sessions List reaches
+    /// nvim, whatever the Session on screen types into.
+    fn key_route(&self) -> KeyRoute {
+        let menu_open = *self.open_menu() != Menu::Closed;
+        let prompt = self.recent_prompt();
+        let typing_into_nvim = prompt.is_some_and(|prompt| prompt.vim_key().is_some());
+        match (menu_open, self.focused_list().is_some(), typing_into_nvim) {
+            (true, _, _) | (false, false, false) => KeyRoute::Window,
+            (false, true, _) => KeyRoute::List,
+            (false, false, true) => KeyRoute::Nvim,
+        }
     }
 
-    /// Returns the Session on screen, to change it.
-    fn view_mut(&mut self) -> &mut SessionView {
-        &mut self.views[self.shown]
+    /// Returns the position in `views` of the Session on screen: the one in the Session View
+    /// that had focus last. Returns nothing if the Layout has no Session View.
+    fn shown(&self) -> Option<usize> {
+        self.position(&self.viewing()?.session)
+    }
+
+    /// Returns the Session on screen, if the Layout has a Session View.
+    fn on_screen(&self) -> Option<&TrackedSession> {
+        self.shown().map(|shown| &self.views[shown])
+    }
+
+    /// Does `act` to the Session on screen, or nothing if the Layout has no Session View,
+    /// returning the task that has nothing more for iced to do.
+    fn on_screen_do(&mut self, act: impl FnOnce(&mut TrackedSession)) -> Task<Message> {
+        if let Some(shown) = self.shown() {
+            act(&mut self.views[shown]);
+        }
+        Task::none()
+    }
+
+    /// Returns the position in `views` of the Session that stands for the whole window when
+    /// what the person asked is not about one Session, such as to quit: the Session on screen,
+    /// or with none on screen, any Open Session. Returns nothing if no Session is open.
+    fn acting(&self) -> Option<usize> {
+        let open = || self.views.iter().position(TrackedSession::has_agent);
+        self.shown().or_else(open)
+    }
+
+    /// Returns the position in `views` of the Session a Rebuild under way belongs to: the
+    /// Session on screen, or with none on screen, the Session the Rebuild was asked in.
+    fn rebuilding(&self) -> Option<usize> {
+        let asked_in = || self.position(self.rebuild_asked_in.as_deref()?);
+        self.shown().or_else(asked_in)
+    }
+
+    /// Returns the Session View of the Session with id `id`, if the Layout has one.
+    fn panel_of(&self, id: &str) -> Option<PanelId> {
+        self.layout.recent(|content| content.shows(id))
+    }
+
+    /// Gives focus to the Session View of the Session at position `index`, as choosing a Session
+    /// does wherever the person chooses it. If the Session has no Session View, the Session View
+    /// that had focus last shows it if that is an Empty Session View. Otherwise a Session View
+    /// of it opens beside that one, or with no Session View left, beside the focused Panel.
+    ///
+    /// Choosing a Session from the list in an Empty Session View gives that view focus first,
+    /// so the view it was chosen in is the one that shows it.
+    fn put_on_screen(&mut self, index: usize) {
+        let id = self.views[index].id().to_owned();
+        if let Some(panel) = self.panel_of(&id) {
+            self.layout.focus(panel);
+        } else if let Some(panel) = self.recent_unstarted() {
+            self.attach_view(panel, id);
+        } else {
+            let beside = self.layout.recent(Content::is_view);
+            self.layout.open(Content::view_of(id), beside);
+        }
     }
 
     /// Quits as `/quit` does: at once if no Turn is running, or once every running Turn reaches
@@ -562,30 +1172,67 @@ impl Window {
         } else {
             Task::none()
         };
-        Task::batch([backed_out, self.command("/quit")])
+        Task::batch([backed_out, self.general_command("/quit")])
     }
 
-    /// Gives the Human Command `line` as if the person had typed it into the Session on screen,
-    /// without touching what they have typed.
+    /// Gives the Human Command `line`, which is about one Session, as if the person had typed
+    /// it into the Session View that had focus last, without touching what they have typed.
+    /// Does nothing if the Layout has no Session View.
     fn command(&mut self, line: &str) -> Task<Message> {
-        let outcome = self.drive(self.shown, Happened::Entered(line));
-        self.carry_out(self.shown, outcome)
+        if let Some(panel) = self.recent_unstarted() {
+            return self.unstarted_command(panel, line);
+        }
+        let Some(shown) = self.shown() else {
+            return Task::none();
+        };
+        let outcome = self.drive(shown, Happened::Entered(line));
+        self.carry_out(shown, outcome)
+    }
+
+    /// Gives the Human Command `line`, which is about the window as a whole: to quit, or to
+    /// start a Session. The Running Harness acts on it in the Session that [`Self::acting`]
+    /// gives, so it still waits for running Turns with no Session View left. With no Session
+    /// open, nothing is running that the Running Harness would wait for, and the window
+    /// carries the command out itself.
+    fn general_command(&mut self, line: &str) -> Task<Message> {
+        let Some(acting) = self.acting() else {
+            return match parse_command(line) {
+                Command::Quit => self.close_now(),
+                command => self.human_command(&command),
+            };
+        };
+        let outcome = self.drive(acting, Happened::Entered(line));
+        self.carry_out(acting, outcome)
     }
 
     /// Acts on the person's request to interrupt. It cancels the Turn running in the Session on
     /// screen, backs out of a quit or Rebuild that is waiting, and otherwise quits, unless other
-    /// Sessions are working.
+    /// Sessions are working. With no Session View left, it only backs out of a quit or Rebuild.
     fn interrupt(&mut self) -> Task<Message> {
-        let outcome = self.drive(self.shown, Happened::Interrupted);
-        self.carry_out(self.shown, outcome)
+        let session = if self.harness.phase().is_draining() {
+            self.acting()
+        } else {
+            self.shown()
+        };
+        let Some(session) = session else {
+            return Task::none();
+        };
+        let outcome = self.drive(session, Happened::Interrupted);
+        self.carry_out(session, outcome)
     }
 
-    /// Acts on what the person typed, which stays in the prompt only if it was refused. Nvim
-    /// hands its text back as [`Message::Vim`] instead, once every key typed before has taken
-    /// effect.
+    /// Acts on what the person typed in the Session View that had focus last, which stays in the
+    /// prompt only if it was refused. Nvim hands its text back as [`Message::Vim`] instead, once
+    /// every key typed before has taken effect. Does nothing if the Layout has no Session View.
     fn submit(&mut self) -> Task<Message> {
-        match self.view_mut().take_prompt() {
-            Some(typed) => self.enter(self.shown, typed),
+        if let Some(panel) = self.recent_unstarted() {
+            return self.submit_unstarted(panel);
+        }
+        let Some(shown) = self.shown() else {
+            return Task::none();
+        };
+        match self.views[shown].take_prompt() {
+            Some(typed) => self.enter(shown, typed),
             None => Task::none(),
         }
     }
@@ -601,30 +1248,38 @@ impl Window {
         self.carry_out(index, outcome)
     }
 
-    /// Acts on a key pressed while the person types into nvim. The window's shortcuts still
-    /// work, and Alt-C interrupts, as in the TUI, because Escape belongs to nvim.
+    /// Acts on a key pressed while the person types into nvim. The window's shortcuts and the
+    /// Layout keys still work, and Control-C interrupts, because Escape belongs to nvim. None of
+    /// those keys goes on to nvim.
     fn key(&mut self, event: &keyboard::Event) -> Task<Message> {
-        if let keyboard::Event::KeyPressed { key, modifiers, .. } = event
-            && let Some(message) = command_shortcut(key, *modifiers)
-        {
+        if let Some(message) = kept_from_nvim(event) {
             return self.update(message);
         }
-        if is_alt_c(event) {
-            return self.interrupt();
-        }
-        match self.view_mut().prompt.key(event) {
-            KeyOutcome::Paste => clipboard::read().map(Message::Pasted),
-            KeyOutcome::Handled | KeyOutcome::Ignored => Task::none(),
+        let typing = self.recent_prompt_mut().map(|prompt| prompt.key(event));
+        match typing {
+            Some(KeyOutcome::Paste) => clipboard::read().map(Message::Pasted),
+            _ => Task::none(),
         }
     }
 
-    /// Acts on what the nvim of the Session with id `id` reported. A line it submitted is entered
-    /// like one sent from the plain prompt, and the person may have switched away while nvim
-    /// answered, so that Session comes back on screen to take it.
-    fn vim(&mut self, id: &str, event: VimEvent) -> Task<Message> {
-        let Some(index) = self.position(id) else {
-            return Task::none();
-        };
+    /// Acts on what the nvim of the prompt with key `key` reported, in the Session or the Empty
+    /// Session View the prompt belongs to. A report from an nvim no prompt has any more is
+    /// ignored.
+    fn vim(&mut self, key: u64, event: VimEvent) -> Task<Message> {
+        let ours = |prompt: &Input| prompt.vim_key() == Some(key);
+        if let Some(index) = self.views.iter().position(|view| ours(&view.prompt)) {
+            return self.session_vim(index, event);
+        }
+        let unstarted = self
+            .layout
+            .recent(|content| content.unstarted().is_some_and(|view| ours(&view.prompt)));
+        unstarted.map_or_else(Task::none, |panel| self.unstarted_vim(panel, event))
+    }
+
+    /// Acts on what the nvim of the Session at position `index` reported. A line it submitted
+    /// is entered like one sent from the plain prompt, and the person may have switched away
+    /// while nvim answered, so that Session comes back on screen to take it.
+    fn session_vim(&mut self, index: usize, event: VimEvent) -> Task<Message> {
         if !self.views[index].vim_reported(&event) {
             return Task::none();
         }
@@ -642,9 +1297,14 @@ impl Window {
         let Some(index) = self.position(id) else {
             return Task::none();
         };
-        let on_screen = index == self.shown;
+        let panel = self.panel_of(id);
+        let on_screen = panel.is_some_and(|panel| self.layout.on_show(panel));
         let changed = self.views[index].observe(report, on_screen);
-        let follow = self.follow(changed && on_screen);
+        let follow = if changed {
+            self.follow(index)
+        } else {
+            Task::none()
+        };
         let outcome = self.drive(index, Happened::Reported(report));
         Task::batch([follow, self.carry_out(index, outcome)])
     }
@@ -666,52 +1326,56 @@ impl Window {
         match outcome {
             Some(Outcome::TurnStarted(text)) => {
                 self.views[index].turn_started(&text);
-                self.follow(index == self.shown)
+                self.follow(index)
             }
             Some(Outcome::Queued) => {
                 self.views[index].notice(QUEUED.to_owned());
-                self.follow(index == self.shown)
+                self.follow(index)
             }
             Some(Outcome::Withdrawn(text)) => {
                 self.views[index].give_back(&text);
                 self.views[index].notice(WITHDRAWN.to_owned());
-                self.follow(index == self.shown)
+                self.follow(index)
             }
             Some(Outcome::Refused(refusal)) => self.notice(refusal_text(&refusal)),
             Some(Outcome::Command(command)) => self.human_command(&command),
             Some(Outcome::StartBuild(checkout)) => self.start_build(checkout, index),
+            outcome => self.wind_down(outcome),
+        }
+    }
+
+    /// Does what the Running Harness asked of the window that is about no one Session: to stop
+    /// the build of a Rebuild, or to close.
+    fn wind_down(&mut self, outcome: Option<Outcome<'_>>) -> Task<Message> {
+        match outcome {
             Some(Outcome::CancelBuild) => {
                 self.cancel_build();
                 Task::none()
             }
             Some(Outcome::Exit(exit)) => self.exit(&exit),
-            None => Task::none(),
+            _ => Task::none(),
         }
     }
 
     /// Carries out a Human Command that is about how the window keeps its Sessions.
     fn human_command(&mut self, command: &Command<'_>) -> Task<Message> {
         match *command {
-            Command::New => self.open_new(Place::Worktree),
-            Command::NewMain => self.open_new(Place::MainCheckout),
+            Command::New => self.open_unstarted(Place::Worktree),
+            Command::NewMain => self.open_unstarted(Place::MainCheckout),
             Command::Archive { force } => self.archive(force),
             Command::Rename(name) => {
                 self.rename(name);
                 Task::none()
             }
             Command::Connection(Some(name)) => {
-                self.view_mut().switch_connection(name);
-                Task::none()
+                self.on_screen_do(|view| view.switch_connection(name))
             }
             Command::Connection(None) => {
-                self.menu = Menu::Connections;
+                self.set_menu(Menu::Connections);
                 Task::none()
             }
             // Only /vim is left.
-            _ => {
-                self.view_mut().toggle_vim();
-                Task::none()
-            }
+            _ => self.on_screen_do(TrackedSession::toggle_vim),
         }
     }
 
@@ -722,7 +1386,7 @@ impl Window {
             if self.views[index].state() != SessionState::Parked {
                 continue;
             }
-            match self.ensure_agent(index) {
+            match self.ensure_agent(index, None) {
                 Ok(()) => self.views[index].continue_parked(),
                 Err(error) => {
                     let _ = self.notice(format!("could not carry on a Session: {error}"));
@@ -736,29 +1400,21 @@ impl Window {
         self.views.iter().position(|view| view.id() == id)
     }
 
-    /// Returns the position in `views` of each Session, in the order the sidebar lists them.
+    /// Returns the position in `views` of each Session, in the order the Sessions List lists them.
     fn queue(&self) -> Vec<usize> {
         let mut queue: Vec<usize> = (0..self.views.len()).collect();
         queue.sort_by_key(|index| self.views[*index].queue_position());
         queue
     }
 
-    /// Shows the Session `offset` places along the sidebar from this one, wrapping at its ends.
-    fn step(&mut self, offset: isize) -> Task<Message> {
-        let queue = self.queue();
-        let here = queue.iter().position(|index| *index == self.shown);
-        let here = here.unwrap_or_default().cast_signed();
-        let length = queue.len().cast_signed();
-        self.show(queue[(here + offset).rem_euclid(length).cast_unsigned()])
-    }
-
     /// Shows the Session that has waited longest for the person, besides the one on screen,
     /// which they have already got to.
     fn show_longest_waiting(&mut self) -> Task<Message> {
+        let shown = self.shown();
         let next = self
             .queue()
             .into_iter()
-            .find(|index| *index != self.shown && self.views[*index].state().is_waiting());
+            .find(|index| Some(*index) != shown && self.views[*index].state().is_waiting());
         next.map_or_else(Task::none, |index| self.show(index))
     }
 
@@ -769,121 +1425,131 @@ impl Window {
     }
 
     /// Puts the Session at position `index` on screen, starting its agent if it has none yet,
-    /// with its newest output in view. If that fails, the current Session stays and the person
+    /// with its newest output in view. If that fails, the Layout stays as it is and the person
     /// is told why.
+    ///
+    /// A Session shown in the Empty Session View that had focus last takes that view's prompt
+    /// if it gets its agent now, since it has no prompt of its own yet. A Session that already
+    /// has one keeps it, and the view's prompt is dropped, nvim and all.
     fn show(&mut self, index: usize) -> Task<Message> {
-        match self.ensure_agent(index) {
+        let id = self.views[index].id();
+        let into = self
+            .panel_of(id)
+            .is_none()
+            .then(|| self.recent_unstarted())
+            .flatten();
+        match self.ensure_agent(index, into) {
             Ok(()) => {
-                self.shown = index;
-                self.view_mut().viewed();
-                self.follow(true)
+                self.put_on_screen(index);
+                self.views[index].viewed();
+                self.follow(index)
             }
             Err(error) => self.notice(format!("could not open the Session: {error}")),
         }
     }
 
-    /// Starts an agent for the Session at position `index`, unless it already has one.
-    fn ensure_agent(&mut self, index: usize) -> Result<()> {
+    /// Starts an agent for the Session at position `index`, unless it already has one. A
+    /// Session that gets its agent now types into the prompt of the Empty Session View `from`,
+    /// if given, which then has none.
+    fn ensure_agent(&mut self, index: usize, from: Option<PanelId>) -> Result<()> {
         if !self.views[index].has_agent() {
-            let opened = self.sessions.open(Start::Resume(self.views[index].id()))?;
-            self.views[index].attach(opened);
+            let opened = self
+                .sessions
+                .open(Start::Resume(self.views[index].id()), None)?;
+            let prompt = from.and_then(|panel| self.take_unstarted_prompt(panel));
+            self.views[index].attach(opened, prompt);
         }
         Ok(())
-    }
-
-    /// Starts a new Session working in `place` and puts it on screen, leaving the others running.
-    fn open_new(&mut self, place: Place) -> Task<Message> {
-        match self.sessions.open(Start::New(place)) {
-            Ok(opened) => {
-                self.views.push(SessionView::opened(opened));
-                self.shown = self.views.len() - 1;
-                Task::none()
-            }
-            Err(error) => self.notice(format!("could not start a new Session: {error}")),
-        }
     }
 
     /// Makes `name` the Session Name of the Session on screen, or with `None` goes back to its
     /// first prompt. If the name cannot be stored, nothing changes and the person is told why.
     fn rename(&mut self, name: Option<&str>) {
-        let view = &mut self.views[self.shown];
+        let Some(shown) = self.shown() else {
+            return;
+        };
+        let view = &mut self.views[shown];
         match self.sessions.rename(view.id(), name) {
             Ok(()) => view.rename(name),
             Err(error) => view.notice(format!("not renamed: {error}")),
         }
     }
 
-    /// Puts the Session on screen away and moves on to the next one, unless `force` is false and
-    /// that would lose work. A Session with a Turn running is never put away.
+    /// Puts the Session on screen away and closes its Session View, unless `force` is false and
+    /// that would lose work. Nothing takes the place of the Session View, even if it was the
+    /// last. A Session with a Turn running is never put away. Does nothing unless the Session
+    /// View has focus, so that a stray key cannot put away a Session the person is not working
+    /// in.
     fn archive(&mut self, force: bool) -> Task<Message> {
-        if self.view_ref().state().in_turn() {
+        let Some(view) = self.on_screen().filter(|_| self.view_has_focus()) else {
+            return Task::none();
+        };
+        if view.state().in_turn() {
             return self.notice(refusal_text(&Refusal::Busy));
         }
-        let leaving = self.shown;
-        let id = self.view_ref().id().to_owned();
+        let id = view.id().to_owned();
         let allowed = if force {
             Ok(())
         } else {
             self.sessions.check_archive(&id)
         };
-        if let Err(error) = allowed {
+        let archived = allowed.and_then(|()| self.sessions.archive(&id));
+        if let Err(error) = archived {
             return self.notice(format!("not archived: {error}"));
         }
-        let moved = self.move_on();
-        if self.shown != leaving {
-            self.finish_archiving(leaving, &id);
+        if let Some(panel) = self.panel_of(&id) {
+            self.change_layout(|layout| {
+                layout.close(panel);
+            });
         }
-        moved
+        self.views.retain(|view| view.id() != id);
+        self.keyboard_to_focused()
     }
 
-    /// Shows the next Session in the queue, or a new one if there are no others. If that fails,
-    /// the Session on screen stays.
-    fn move_on(&mut self) -> Task<Message> {
-        let shown = self.shown;
-        match self.queue().into_iter().find(|index| *index != shown) {
-            Some(next) => self.show(next),
-            None => self.open_new(Place::Worktree),
-        }
-    }
-
-    /// Puts away the Session at position `leaving`, whose id is `id`, now that it is off screen.
-    fn finish_archiving(&mut self, leaving: usize, id: &str) {
-        if let Err(error) = self.sessions.archive(id) {
-            let _ = self.notice(format!("not archived: {error}"));
-            return;
-        }
-        self.views.remove(leaving);
-        if self.shown > leaving {
-            self.shown -= 1;
-        }
+    /// Returns whether the focused Panel is a Session View.
+    fn view_has_focus(&self) -> bool {
+        let focused = self.layout.focused();
+        let content = focused.and_then(|panel| self.layout.content(panel));
+        content.is_some_and(Content::is_view)
     }
 
     /// Brings the newest output of the Session on screen into view and follows it again,
     /// returning the task that scrolls there.
     fn jump_to_end(&mut self) -> Task<Message> {
-        self.view_mut().scrolled(true);
-        operation::snap_to_end(TRANSCRIPT)
+        let Some(shown) = self.shown() else {
+            return Task::none();
+        };
+        self.views[shown].scrolled(true);
+        self.follow(shown)
     }
 
-    /// Returns the task that brings the newest output of the Session on screen into view, if
-    /// `changed` says its transcript changed while following it.
-    fn follow(&self, changed: bool) -> Task<Message> {
-        if changed && self.view_ref().following() {
-            operation::snap_to_end(TRANSCRIPT)
-        } else {
-            Task::none()
+    /// Returns the task that brings the newest output of the Session at position `index` into
+    /// view, if a Session View shows it and follows its newest output.
+    fn follow(&self, index: usize) -> Task<Message> {
+        let view = &self.views[index];
+        match self.panel_of(view.id()) {
+            Some(panel) if view.following() => operation::snap_to_end(Part::Transcript.id(panel)),
+            _ => Task::none(),
         }
     }
 
     /// Closes the window, leaving what to relaunch into if the Running Harness stopped for a
-    /// Rebuild.
-    fn exit(&self, exit: &Exit) -> Task<Message> {
-        if let Exit::Rebuild(binary) = exit {
+    /// Rebuild: the Session on screen, or with no Session View left, the Session the Rebuild
+    /// was asked in. The Layout is saved first, so the relaunch opens on it.
+    fn exit(&mut self, exit: &Exit) -> Task<Message> {
+        if let (Exit::Rebuild(binary), Some(session)) = (exit, self.rebuilding()) {
             let _ = self.relaunch.set(Relaunch {
                 binary: binary.clone(),
-                session: self.view_ref().path().to_owned(),
+                session: self.views[session].path().to_owned(),
             });
         }
+        self.close_now()
+    }
+
+    /// Saves the Layout and returns the task that closes the window, even with a border half
+    /// dragged.
+    fn close_now(&mut self) -> Task<Message> {
+        self.save_layout();
         iced::exit()
     }
 
@@ -891,10 +1557,10 @@ impl Window {
     /// position `index`, returning the task that runs the build and reports its end as
     /// [`Message::Built`]. A checkout that cannot be built ends that way too, at once.
     fn start_build(&mut self, checkout: Checkout, index: usize) -> Task<Message> {
-        let building = match self
-            .sessions
-            .harness_source(checkout, self.views[index].id())
-        {
+        let id = self.views[index].id().to_owned();
+        let source = self.sessions.harness_source(checkout, &id);
+        self.rebuild_asked_in = Some(id);
+        let building = match source {
             Ok(source) => (self.build)(source),
             Err(failure) => future::ready(Err(failure)).boxed(),
         };
@@ -911,23 +1577,45 @@ impl Window {
     }
 
     /// Acts on the end of the build that a Rebuild started, telling the person why it failed if
-    /// it did. A build that was stopped before its end was reported is ignored.
+    /// it did, in the Session that [`Self::rebuilding`] gives. A build that was stopped before
+    /// its end was reported is ignored.
     fn built(&mut self, built: Result<PathBuf, String>) -> Task<Message> {
         if self.building.take().is_none() {
             return Task::none();
         }
-        let binary = built.map_err(|failure| self.notice(failure)).ok();
+        let binary = match (built, self.rebuilding()) {
+            (Ok(binary), _) => Some(binary),
+            (Err(failure), Some(session)) => {
+                self.views[session].notice(failure);
+                None
+            }
+            (Err(_), None) => None,
+        };
         let all = &mut Views(&mut self.views, &mut []);
         let outcome = self.harness.build_finished(binary, all);
-        self.carry_out(self.shown, outcome)
+        self.wind_down(outcome)
     }
 
-    /// Tells the person `words` in the Session on screen, returning the task that has nothing
-    /// more for iced to do, for the callers that end with a notice.
+    /// Tells the person `words` in the Session View that had focus last, returning the task that
+    /// has nothing more for iced to do, for the callers that end with a notice. With no Session
+    /// View left there is nowhere to say it, and the words are dropped.
     fn notice(&mut self, words: String) -> Task<Message> {
-        self.view_mut().notice(words);
-        Task::none()
+        if let Some(panel) = self.recent_unstarted() {
+            return self.tell(panel, words);
+        }
+        self.on_screen_do(|view| view.notice(words))
     }
+}
+
+/// Where the keys that no widget kept go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyRoute {
+    /// To the window, which keeps only its own keys, as [`shortcut`] says.
+    Window,
+    /// To nvim, past the window's own keys, as [`Window::key`] says.
+    Nvim,
+    /// To the focused Sessions List, past the window's own keys, as [`in_list`] says.
+    List,
 }
 
 /// Something that happened in one Session, which the Running Harness acts on.
@@ -951,9 +1639,63 @@ impl<'a> Happened<'a> {
     }
 }
 
+/// The prompt that a Session View draws under its transcript, and what its buttons act on.
+struct PromptRow<'a> {
+    /// Where the person types.
+    prompt: &'a Input,
+    /// The Content Panel the prompt is drawn in, which gives the plain prompt its id.
+    panel: PanelId,
+    /// What the plain prompt shows while it is empty.
+    placeholder: &'static str,
+    /// The Session the buttons act on, which an Empty Session View has none of yet.
+    session: Option<&'a TrackedSession>,
+}
+
+/// Returns how much of a row the Send, Interrupt and Rebuild buttons take beside the prompt, in
+/// logical pixels, with the gaps between them and before them. It is measured from their
+/// words once, the first time it is asked for.
+fn buttons_width() -> f32 {
+    static WIDTH: OnceLock<f32> = OnceLock::new();
+    *WIDTH.get_or_init(|| {
+        let padding = button::DEFAULT_PADDING.x();
+        let widths = [SEND, INTERRUPT, REBUILD].map(|label| text_width(label) + padding + SPACING);
+        widths.iter().sum()
+    })
+}
+
+/// Returns how wide `words` are on one line in iced's default font at [`BUTTON_TEXT`], in
+/// logical pixels.
+fn text_width(words: &str) -> f32 {
+    use iced::advanced::text::{Paragraph as _, Text};
+    use iced::widget::text::{Alignment, LineHeight, Shaping, Wrapping};
+    let measured = <iced::Renderer as iced::advanced::text::Renderer>::Paragraph::with_text(Text {
+        content: words,
+        bounds: Size::INFINITE,
+        size: iced::Pixels(BUTTON_TEXT),
+        line_height: LineHeight::default(),
+        font: iced::Font::DEFAULT,
+        align_x: Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: Shaping::default(),
+        wrapping: Wrapping::None,
+    });
+    measured.min_bounds().width
+}
+
+/// Acts on what the person did to the model's open Questions in `view`, as `message` says.
+fn answer_questions(view: &mut TrackedSession, message: Message) {
+    match message {
+        Message::Choose { question, row } => view.choose(question, row),
+        Message::Write { question, words } => view.write(question, words),
+        Message::SendAnswers => view.send_answers(),
+        Message::Decline => view.decline(),
+        _ => {}
+    }
+}
+
 /// The open Sessions among two runs of views, which the Running Harness reaches through
 /// [`OpenSessions`].
-struct Views<'v>(&'v mut [SessionView], &'v mut [SessionView]);
+struct Views<'v>(&'v mut [TrackedSession], &'v mut [TrackedSession]);
 
 impl OpenSessions for Views<'_> {
     fn visit(&mut self, visit: &mut dyn FnMut(&mut SessionController)) {
@@ -966,7 +1708,7 @@ impl OpenSessions for Views<'_> {
 /// Draws the pill that floats at the bottom of `view`'s transcript while a question waits for
 /// the person out of view, if one does. Pressing it jumps to the newest output, where the
 /// question is.
-fn waiting_pill(view: &SessionView) -> Option<Element<'_, Message>> {
+fn waiting_pill(view: &TrackedSession) -> Option<Element<'_, Message>> {
     (view.asking() && !view.following()).then(|| {
         let pill = button(text(WAITING).size(PILL_TEXT))
             .on_press(Message::JumpToEnd)
@@ -978,6 +1720,18 @@ fn waiting_pill(view: &SessionView) -> Option<Element<'_, Message>> {
             .padding(SPACING)
             .into()
     })
+}
+
+/// Draws what lies under a Session View's menu while it is `open`, where a click closes the
+/// menu. While the menu is closed, it is empty space, which keeps its place in the window.
+fn click_outside(open: bool) -> Element<'static, Message> {
+    if open {
+        mouse_area(space().width(Fill).height(Fill))
+            .on_press(Message::Menu(MenuEvent::Close))
+            .into()
+    } else {
+        space().into()
+    }
 }
 
 /// Opens the link at `uri` with `open` if it is a web address, returning what to tell the person
@@ -1020,61 +1774,21 @@ fn progress(phase: &Phase) -> Option<&'static str> {
     }
 }
 
-/// Returns the message a key the window heard sends, if any: Escape interrupts, and the
-/// shortcuts of [`command_shortcut`] work here too.
-fn shortcut(event: &keyboard::Event) -> Option<Message> {
-    let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
-        return None;
-    };
-    match key {
-        keyboard::Key::Named(keyboard::key::Named::Escape) => Some(Message::Interrupt),
-        key => command_shortcut(key, *modifiers),
+/// Returns the room the window's Layout fills when it has `area`, with the gaps and tab bars it
+/// draws.
+fn room(area: Rect) -> Room {
+    Room {
+        area,
+        gap: SPACING,
+        tab_bar: tab_bar::HEIGHT,
     }
 }
 
-/// Returns the message that `key`, pressed with `modifiers`, sends wherever the person is
-/// typing, if it is one of the window's shortcuts. Each is pressed with Command on macOS and
-/// Control elsewhere: Enter sends the prompt in any mode of nvim, N starts a new Session, ] and [
-/// move along the sidebar, and G shows the Session that has waited longest. They need not match
-/// the TUI's keys (ADR-0010).
-fn command_shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Message> {
-    use keyboard::Key::{Character, Named};
-    if !modifiers.command() {
-        return None;
+/// Closes the focused Panel of `layout` with everything inside it.
+fn close_focused(layout: &mut Layout<Content>) {
+    if let Some(focused) = layout.focused() {
+        layout.close(focused);
     }
-    match key.as_ref() {
-        Named(keyboard::key::Named::Enter) => Some(Message::Submit),
-        Character("n") => Some(Message::NewSession),
-        Character("]") => Some(Message::NextSession),
-        Character("[") => Some(Message::PreviousSession),
-        Character("g") => Some(Message::LongestWaiting),
-        Character("w") => Some(Message::Archive),
-        _ => None,
-    }
-}
-
-/// Returns what a key pressed in the prompt does: one of the window's shortcuts, or else what the
-/// prompt does with it by default.
-fn prompt_binding(press: KeyPress) -> Option<Binding<Message>> {
-    match command_shortcut(&press.key, press.modifiers) {
-        Some(message) => Some(Binding::Custom(message)),
-        None => Binding::from_key_press(press),
-    }
-}
-
-/// Returns the message for a key pressed while the person types into nvim. Releasing a key means
-/// nothing to nvim.
-fn pressed(event: keyboard::Event) -> Option<Message> {
-    matches!(event, keyboard::Event::KeyPressed { .. }).then_some(Message::Key(event))
-}
-
-/// Returns whether `event` is a press of Alt-C, which interrupts while the person types into
-/// nvim.
-fn is_alt_c(event: &keyboard::Event) -> bool {
-    let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
-        return false;
-    };
-    modifiers.alt() && key.as_ref() == keyboard::Key::Character("c")
 }
 
 /// Returns whether the transcript's `viewport` has its newest output in view.

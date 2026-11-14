@@ -84,6 +84,44 @@ _Avoid_: Terminal UI
 The windowed interface a person uses on the desktop.
 _Avoid_: Desktop app, window
 
+### GUI layout
+
+**Layout**:
+The tree of Panels that fills a GUI window.
+_Avoid_: Arrangement, workspace
+
+**Panel**:
+Any node of the Layout: a Split Panel, a Tab Panel or a Content Panel.
+_Avoid_: Pane, area, container
+
+**Split Panel**:
+A Panel that places its child Panels side by side or one above another.
+_Avoid_: Split, divider
+
+**Tab Panel**:
+A Panel that shows one of its child Panels at a time, with a tab for each.
+_Avoid_: Tab group, tabs, stack
+
+**Content Panel**:
+A Panel with no children, which shows one thing of its Panel Type. The person can change its Panel Type in place.
+_Avoid_: Leaf, editor
+
+**Panel Type**:
+The kind of thing a Content Panel shows: a Sessions List or a Session View.
+_Avoid_: Panel kind, editor type
+
+**Sessions List**:
+The Panel Type that lists the Sessions and highlights the one whose Session View last had focus. Every Sessions List shows the same Sessions with the same highlight.
+_Avoid_: Sidebar, session picker
+
+**Session View**:
+The Panel Type that shows one Session and never switches to another. A Session has at most one Session View in a Layout.
+_Avoid_: Session panel, session tab
+
+**Empty Session View**:
+A Session View with no Session yet. It gets one when the person submits a first prompt in it, which starts a Session, or chooses an existing Session from the list it shows.
+_Avoid_: Blank session, new session view, placeholder
+
 ### Tools
 
 **Workspace**:

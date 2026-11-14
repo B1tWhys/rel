@@ -1,0 +1,224 @@
+//! What the Content Panels of the window's Layout show, and what each keeps for itself, apart
+//! from the Session it shows. What belongs to a Session whether or not a Panel shows it is in
+//! `session`.
+
+use iced::widget::Id;
+use sstack::open_session::Place;
+
+use super::input::Input;
+use super::list_cursor::Cursor;
+use super::menu::Menu;
+use crate::layout::PanelId;
+
+/// What one Content Panel shows, by its Panel Type. A Session View is either one with a Session
+/// or an Empty Session View, which becomes one with a Session in the same Panel.
+#[derive(Debug)]
+pub enum Content {
+    /// A Sessions List.
+    SessionsList(Listed),
+    /// A Session View with a Session.
+    SessionView(Viewing),
+    /// An Empty Session View, boxed because its prompt makes it much larger than the others.
+    EmptySessionView(Box<Unstarted>),
+}
+
+/// A Panel Type, as the dropdown at the left end of every Content Panel's bar offers it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelType {
+    /// The Sessions List.
+    SessionsList,
+    /// The Session View, which an Empty Session View also is.
+    SessionView,
+}
+
+impl PanelType {
+    /// Every Panel Type, in the order the dropdown lists them.
+    pub const ALL: [Self; 2] = [Self::SessionsList, Self::SessionView];
+
+    /// Returns the name of this Panel Type, as the dropdown and its button show it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::SessionsList => "Sessions List",
+            Self::SessionView => "Session View",
+        }
+    }
+}
+
+/// What a Sessions List keeps for itself. It is all presentation, so two Sessions Lists keep
+/// their own, and none of it belongs to a Session.
+#[derive(Debug, Default)]
+pub struct Listed {
+    /// Which part of the menu in its bar is open. Only the list of Panel Types opens in a
+    /// Sessions List.
+    pub menu: Menu,
+    /// Where its cursor rests while it has focus, which J, K and the arrow keys move. Missing
+    /// while it lacks focus, and when it lists no Sessions.
+    pub cursor: Option<Cursor>,
+}
+
+/// What a Session View with a Session keeps for itself.
+#[derive(Debug)]
+pub struct Viewing {
+    /// The id of the Session it shows.
+    pub session: String,
+    /// Which part of the menu in its bar is open.
+    pub menu: Menu,
+}
+
+/// What an Empty Session View keeps for itself until it gets a Session. All of it is lost if the
+/// Panel closes first, and none of it is stored.
+#[derive(Debug)]
+pub struct Unstarted {
+    /// Where the Session that a first prompt starts works.
+    pub place: Place,
+    /// The name of the Connection that a first prompt starts the Session on.
+    pub connection: String,
+    /// Where the person types the first prompt, which carries on into the Session the view
+    /// gets, with its Draft and however the person types, unless that Session already has a
+    /// prompt of its own.
+    pub prompt: Input,
+    /// What the person has been told here, oldest first, such as why a Session could not start.
+    pub notices: Vec<String>,
+    /// Which part of the menu in its bar is open.
+    pub menu: Menu,
+}
+
+impl Content {
+    /// Creates a Sessions List with its menu closed.
+    pub fn sessions_list() -> Self {
+        Self::SessionsList(Listed::default())
+    }
+
+    /// Creates a Session View of the Session with id `session`, with its menu closed.
+    pub fn view_of(session: String) -> Self {
+        Self::SessionView(Viewing {
+            session,
+            menu: Menu::Closed,
+        })
+    }
+
+    /// Creates an Empty Session View whose first prompt, typed into `prompt`, starts a Session
+    /// working in `place` on the Connection called `connection`.
+    pub fn empty_view(place: Place, connection: String, prompt: Input) -> Self {
+        Self::EmptySessionView(Box::new(Unstarted {
+            place,
+            connection,
+            prompt,
+            notices: Vec::new(),
+            menu: Menu::Closed,
+        }))
+    }
+
+    /// Returns what this keeps as a Session View with a Session, or nothing if it is an Empty
+    /// Session View or another Panel Type.
+    pub fn viewing(&self) -> Option<&Viewing> {
+        match self {
+            Self::SessionView(viewing) => Some(viewing),
+            Self::SessionsList(_) | Self::EmptySessionView(_) => None,
+        }
+    }
+
+    /// Returns what this keeps as a Sessions List, or nothing if it is anything else.
+    pub fn listed(&self) -> Option<&Listed> {
+        match self {
+            Self::SessionsList(listed) => Some(listed),
+            Self::SessionView(_) | Self::EmptySessionView(_) => None,
+        }
+    }
+
+    /// Returns what this keeps as a Sessions List, to change it, or nothing if it is anything
+    /// else.
+    pub fn listed_mut(&mut self) -> Option<&mut Listed> {
+        match self {
+            Self::SessionsList(listed) => Some(listed),
+            Self::SessionView(_) | Self::EmptySessionView(_) => None,
+        }
+    }
+
+    /// Returns what this keeps as an Empty Session View, or nothing if it is anything else.
+    pub fn unstarted(&self) -> Option<&Unstarted> {
+        match self {
+            Self::EmptySessionView(unstarted) => Some(unstarted.as_ref()),
+            Self::SessionsList(_) | Self::SessionView(_) => None,
+        }
+    }
+
+    /// Returns what this keeps as an Empty Session View, to change it, or nothing if it is
+    /// anything else.
+    pub fn unstarted_mut(&mut self) -> Option<&mut Unstarted> {
+        match self {
+            Self::EmptySessionView(unstarted) => Some(unstarted.as_mut()),
+            Self::SessionsList(_) | Self::SessionView(_) => None,
+        }
+    }
+
+    /// Returns the menu in the bar of this Content Panel, to change it.
+    pub fn menu_mut(&mut self) -> &mut Menu {
+        match self {
+            Self::SessionsList(listed) => &mut listed.menu,
+            Self::SessionView(viewing) => &mut viewing.menu,
+            Self::EmptySessionView(unstarted) => &mut unstarted.menu,
+        }
+    }
+
+    /// Returns which part of the menu in the bar of this Content Panel is open.
+    pub fn menu(&self) -> &Menu {
+        match self {
+            Self::SessionsList(listed) => &listed.menu,
+            Self::SessionView(viewing) => &viewing.menu,
+            Self::EmptySessionView(unstarted) => &unstarted.menu,
+        }
+    }
+
+    /// Returns this Content Panel's Panel Type.
+    pub fn panel_type(&self) -> PanelType {
+        match self {
+            Self::SessionsList(_) => PanelType::SessionsList,
+            Self::SessionView(_) | Self::EmptySessionView(_) => PanelType::SessionView,
+        }
+    }
+
+    /// Returns whether this is a Session View, an Empty Session View included.
+    pub fn is_view(&self) -> bool {
+        self.panel_type() == PanelType::SessionView
+    }
+
+    /// Returns whether this is an Empty Session View.
+    pub fn is_unstarted(&self) -> bool {
+        matches!(self, Self::EmptySessionView(_))
+    }
+
+    /// Returns whether this is the Session View of the Session with id `session`.
+    pub fn shows(&self, session: &str) -> bool {
+        self.viewing()
+            .is_some_and(|viewing| viewing.session == session)
+    }
+}
+
+/// A widget of a Content Panel that the window finds by its id.
+#[derive(Debug, Clone, Copy)]
+pub enum Part {
+    /// The prompt.
+    Prompt,
+    /// The transcript's scrollable, which the window keeps at the newest output.
+    Transcript,
+    /// The field in the menu that the person renames the Session in, which the window focuses.
+    Rename,
+    /// The scrollable of a Sessions List, which the window scrolls to keep its cursor in view.
+    List,
+}
+
+impl Part {
+    /// Returns the id of this widget in the Content Panel `panel`, which no widget of another
+    /// Content Panel has. An Empty Session View's prompt keeps its id once the view gets its
+    /// Session, so the prompt keeps the keyboard.
+    pub fn id(self, panel: PanelId) -> Id {
+        let part = match self {
+            Self::Prompt => "prompt",
+            Self::Transcript => "transcript",
+            Self::Rename => "rename",
+            Self::List => "list",
+        };
+        format!("{part}-{panel}").into()
+    }
+}

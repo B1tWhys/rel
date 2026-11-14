@@ -1,12 +1,16 @@
 //! The one place in a Session where the person types, however they have chosen to.
 
+use std::fmt;
 use std::sync::Arc;
 
-use iced::Size;
 use iced::widget::text_editor::{self, Cursor, Position};
+use iced::widget::{Id, text_editor as editor};
+use iced::{Element, Size, Subscription};
 use sstack::commands::Suggestion;
-use sstack::vim::{Draft, VimEvent};
+use sstack::vim::{Draft, VimEvent, VimFailure};
 
+use super::Message;
+use super::keys::prompt_binding;
 use crate::vim_prompt::{KeyOutcome, VimPrompt};
 
 /// The way the person types in a Session, which switches with `/vim` and falls back to the plain
@@ -18,6 +22,17 @@ pub enum Input {
     Vim(Box<VimPrompt>),
 }
 
+/// Shows which way the person types, with the plain prompt's text, or the key of the nvim
+/// prompt, whose text lives in nvim.
+impl fmt::Debug for Input {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Plain(content) => formatter.debug_tuple("Plain").field(content).finish(),
+            Self::Vim(vim) => formatter.debug_tuple("Vim").field(&vim.id()).finish(),
+        }
+    }
+}
+
 impl Default for Input {
     fn default() -> Self {
         Self::Plain(text_editor::Content::new())
@@ -25,6 +40,18 @@ impl Default for Input {
 }
 
 impl Input {
+    /// Returns an empty prompt of the way the person wants to type: a real nvim if `vim`, and
+    /// otherwise the plain prompt.
+    ///
+    /// Must be called inside a Tokio runtime, which runs nvim's side of the conversation.
+    pub fn new(vim: bool) -> Self {
+        let mut input = Self::default();
+        if vim {
+            input.start_vim();
+        }
+        input
+    }
+
     /// Returns the plain prompt holding `draft`, with its cursor where it was.
     pub fn plain(draft: &Draft) -> Self {
         let mut content = text_editor::Content::with_text(&draft.text);
@@ -33,6 +60,20 @@ impl Input {
             selection: None,
         });
         Self::Plain(content)
+    }
+
+    /// Draws the prompt. The plain prompt gets `id`, by which the window gives it the keyboard,
+    /// and shows `placeholder` while it is empty.
+    pub fn view<'a>(&'a self, id: Id, placeholder: &'static str) -> Element<'a, Message> {
+        match self {
+            Self::Plain(content) => editor(content)
+                .id(id)
+                .placeholder(placeholder)
+                .on_action(Message::Edit)
+                .key_binding(prompt_binding)
+                .into(),
+            Self::Vim(vim) => vim.view(),
+        }
     }
 
     /// Returns the text so far, with its cursor.
@@ -62,6 +103,15 @@ impl Input {
     pub fn offer(&mut self, runnable: Arc<[Suggestion]>) {
         if let Self::Vim(vim) = self {
             vim.offer(runnable);
+        }
+    }
+
+    /// Draws what fits the name typed after `/` in nvim, or nothing if nothing fits. The plain
+    /// prompt offers nothing.
+    pub fn suggestions_view(&self) -> Option<Element<'_, Message>> {
+        match self {
+            Self::Plain(_) => None,
+            Self::Vim(vim) => vim.suggestions_view(),
         }
     }
 
@@ -135,6 +185,27 @@ impl Input {
         }
     }
 
+    /// Returns what tells this prompt's nvim apart from every other, or nothing for the plain
+    /// prompt. [`Message::Vim`] carries it, so its reports reach this prompt wherever it is.
+    pub fn vim_key(&self) -> Option<u64> {
+        match self {
+            Self::Plain(_) => None,
+            Self::Vim(vim) => Some(vim.id()),
+        }
+    }
+
+    /// Returns where the reports of this prompt's nvim reach the window, as [`Message::Vim`].
+    /// The plain prompt reports nothing this way. It stays the same subscription wherever the
+    /// prompt moves, so iced keeps reading it.
+    pub fn subscription(&self) -> Subscription<Message> {
+        let Self::Vim(vim) = self else {
+            return Subscription::none();
+        };
+        vim.subscription()
+            .with(vim.id())
+            .map(|(key, event)| Message::Vim(key, event))
+    }
+
     /// Shows what nvim reported, returning whether it was taken. A report that comes from an nvim
     /// the person already switched away from is not. Losing nvim falls back to the plain prompt
     /// with the text so far.
@@ -148,6 +219,12 @@ impl Input {
         }
         true
     }
+}
+
+/// Returns what the person is told when their nvim was lost for `failure`, and they type into
+/// the plain prompt again.
+pub fn lost_words(failure: &VimFailure) -> String {
+    format!("typing into the plain prompt: {failure}. /vim tries again")
 }
 
 /// Returns where the byte offset `offset` into `text` is, as a line and a byte offset into it.
@@ -210,6 +287,15 @@ mod tests {
         input.toggle();
         assert!(matches!(input, Input::Plain(_)));
         assert_eq!(input.draft().text, "kept");
+    }
+
+    #[tokio::test]
+    async fn a_prompt_shows_how_the_person_types_in_debug_output() {
+        let vim = Input::new(true);
+        let key = vim.vim_key().unwrap();
+        assert_eq!(format!("{vim:?}"), format!("Vim({key})"));
+        assert!(format!("{:?}", Input::new(false)).starts_with("Plain("));
+        assert_eq!(Input::new(false).vim_key(), None);
     }
 
     #[tokio::test]

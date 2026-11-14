@@ -37,10 +37,18 @@ pub enum Checkout {
     Worktree,
 }
 
+/// Returns the directory in the main checkout `main` where sstack and its interfaces keep the
+/// project's own files, such as Session worktrees. It is a Protected Path, so the model never
+/// sees what is in it, and git ignores it once any Session has a worktree. It need not exist.
+#[must_use]
+pub fn data_directory(main: &Path) -> PathBuf {
+    main.join(DATA_DIR)
+}
+
 /// Returns where the Session with id `id` has its worktree, which need not exist.
 #[must_use]
 pub fn worktree_path(main: &Path, id: &str) -> PathBuf {
-    main.join(DATA_DIR).join(WORKTREES_DIR).join(id)
+    data_directory(main).join(WORKTREES_DIR).join(id)
 }
 
 /// Returns the main checkout that the worktree at `worktree` was made from, or nothing if
@@ -109,7 +117,7 @@ pub fn rename_worktree_branch(main: &Path, id: &str, name: &str) -> Result<Strin
 /// Returns the file that remembers which commands the person always allows in `main`.
 #[must_use]
 pub fn approved_commands_path(main: &Path) -> PathBuf {
-    main.join(DATA_DIR).join("approved-commands")
+    data_directory(main).join("approved-commands")
 }
 
 /// Gives the Session with id `id` a worktree on a new branch from what `main` has checked out,

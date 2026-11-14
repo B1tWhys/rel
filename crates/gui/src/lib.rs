@@ -6,6 +6,7 @@
 mod asked;
 mod hint;
 mod inbox;
+mod layout;
 mod reports;
 mod suggestions;
 #[cfg(test)]
@@ -25,9 +26,10 @@ use clap::Parser;
 use iced::futures::future::{BoxFuture, FutureExt};
 use iced::{Application, Program, Task};
 use reports::Reports;
+use sstack::commands::Skill;
 use sstack::open_session::{
-    AskedConnection, LATEST, Start, listed_sessions, main_checkout, prepare, sessions_directory,
-    starting_session,
+    AskedConnection, LATEST, Start, installed_skills, listed_sessions, load_settings,
+    main_checkout, prepare, sessions_directory,
 };
 use sstack::open_session::{ReportingApprover, ReportingAsker};
 use sstack::running_harness::{self, Binary};
@@ -35,7 +37,7 @@ use sstack::tools::Asker;
 use sstack::workspace::{Checkout, Containers};
 use sstack::{session, workspace};
 use sstack_tools::standard;
-use window::{Message, Opened, Ready, Sessions, Window};
+use window::{LayoutFile, Message, Opened, Ready, Sessions, StartingConnections, Window};
 
 // The flags match the TUI's, except `--prompt`, but are defined apart from the CLI's, because
 // the GUI is free to change them, for instance once it can choose a project or a Session itself.
@@ -44,14 +46,17 @@ use window::{Message, Opened, Ready, Sessions, Window};
 #[derive(Debug, Parser)]
 #[command(name = "sstack-gui")]
 struct Args {
-    /// Connection to run on, instead of the one the Session last ran on or the default in
-    /// settings. Sessions started in this run use it too, and each keeps it.
+    /// Connection to run on, instead of the one the resumed Session last ran on or the default
+    /// in settings. Sessions started in this run from a new Empty Session View use it too, and
+    /// each keeps it, unless the person picks another for one. An Empty Session View of the
+    /// saved Layout keeps the Connection it was saved with while settings still have it.
     #[arg(long)]
     connection: Option<String>,
     /// Model to use, instead of the one the Connection names in settings.
     #[arg(long)]
     model: Option<String>,
-    /// Resume a Session by id, or the newest one if no id is given.
+    /// Resume a Session by id, or the newest one if no id is given, giving focus to its Session
+    /// View in the saved Layout, which opens one for it if it has none.
     #[arg(long, num_args = 0..=1, default_missing_value = LATEST)]
     resume: Option<String>,
 }
@@ -83,10 +88,10 @@ pub fn run_from_command_line() -> ExitCode {
     report(run(&Args::parse()))
 }
 
-/// Opens a window on the project of the current directory, showing the Session the arguments
-/// ask for, which stays open until the person closes it, quits or rebuilds. After a Rebuild, the
-/// process becomes the new `sstack-gui` on the Session that was on screen, once iced has torn
-/// down the window.
+/// Opens a window on the project of the current directory, in the Layout saved there, showing
+/// the Session the arguments ask for, which stays open until the person closes it, quits or
+/// rebuilds. After a Rebuild, the process becomes the new `sstack-gui` on the Session that was
+/// on screen and the Layout the window saved as it closed, once iced has torn down the window.
 ///
 /// A first Session that cannot be opened fails here, before any window appears, so the person
 /// reads why in the terminal they started from. So does a relaunch that fails, since the window
@@ -118,36 +123,56 @@ fn application(ready: Ready) -> Application<impl Program<State = Window, Message
         .exit_on_close_request(false)
 }
 
-/// Readies the window on the project of the current directory, with the Session the arguments
-/// ask for to show first and the project's stored Sessions to list.
+/// Readies the window on the project of the current directory, with the project's stored
+/// Sessions to list, its saved Layout, and the Session `--resume` asks for to show first.
+/// Without `--resume` there is no first Session, so launching starts no new Session and makes
+/// no worktree, though the saved Layout's Session Views open the Sessions they show.
+///
+/// `--connection` moves only the resumed Session, as the first one opened, onto it. New
+/// Sessions start on the Connection their Empty Session View carries, which is `--connection`
+/// unless the view took another from a Session.
 fn ready(args: &Args) -> Result<Ready> {
     let started_in = std::env::current_dir()?;
     let main = main_checkout(&started_in)?;
+    let settings = load_settings()?;
+    let resumed = args.connection.clone().filter(|_| args.resume.is_some());
     let mut sessions = LiveSessions {
-        connection: AskedConnection::new(args.connection.clone()),
+        connection: AskedConnection::new(resumed),
+        starting: StartingConnections {
+            names: settings.connections.keys().cloned().collect(),
+            default: (args.connection.clone()).unwrap_or(settings.default_connection),
+        },
         model: args.model.clone(),
+        vim: settings.vim,
         directory: sessions_directory(&started_in)?,
         main,
         started_in,
         containers: Arc::new(Containers::detect()),
     };
     let stored = listed_sessions(&sessions.main, &sessions.directory)?;
-    let first = sessions.open(starting_session(args.resume.as_deref(), &stored))?;
+    let resume = args.resume.as_deref().map(Start::Resume);
+    let first = resume.map(|start| sessions.open(start, None)).transpose()?;
+    let layout_file = LayoutFile::in_directory(&workspace::data_directory(&sessions.main));
     Ok(Ready {
         first,
         stored,
         sessions: Box::new(sessions),
         build: build_harness,
         relaunch: Arc::default(),
+        layout_file,
     })
 }
 
 /// Real Sessions of one project, opened, archived and renamed on behalf of the window.
 struct LiveSessions {
-    /// The Connection this run was asked to use, and which Sessions it applies to.
+    /// The Connection this run was asked to move the resumed Session onto, if it was.
     connection: AskedConnection,
+    /// The Connections a new Session can start on, as settings were when the run began.
+    starting: StartingConnections,
     /// The model every Session uses, instead of the one its Connection names in settings.
     model: Option<String>,
+    /// Whether the person wants to type into a real nvim, as settings were when the run began.
+    vim: bool,
     /// The main checkout of the project.
     main: PathBuf,
     /// The directory the person started `sstack-gui` in, inside the project.
@@ -162,14 +187,15 @@ struct LiveSessions {
 impl Sessions for LiveSessions {
     /// Readies the Session `start` asks for. Shell commands that the Sandbox cannot run are asked
     /// about in the window, and the model's Questions are put to the person there.
-    fn open(&mut self, start: Start<'_>) -> Result<Opened> {
+    fn open(&mut self, start: Start<'_>, connection: Option<&str>) -> Result<Opened> {
         let (reports, sender) = Reports::new();
         let approver = Arc::new(ReportingApprover::new(sender.clone()));
         let asker: Arc<dyn Asker> = Arc::new(ReportingAsker::new(sender.clone()));
+        let resumed_on = self.connection.for_opening(start);
         let run = prepare()
             .start(start)
             .directory(&self.started_in)
-            .maybe_connection(self.connection.for_opening(start))
+            .maybe_connection(connection.or(resumed_on))
             .maybe_model(self.model.as_deref())
             .approver(|_| approver)
             .asker(|_| Some(asker))
@@ -181,6 +207,18 @@ impl Sessions for LiveSessions {
             reports,
             sender,
         })
+    }
+
+    fn connections(&self) -> StartingConnections {
+        self.starting.clone()
+    }
+
+    fn skills(&self) -> Vec<Skill> {
+        installed_skills(&self.main, &self.started_in)
+    }
+
+    fn wants_vim(&self) -> bool {
+        self.vim
     }
 
     fn check_archive(&self, id: &str) -> Result<()> {

@@ -16,6 +16,6 @@ pub(crate) use worktree::main_checkout_of;
 #[cfg(any(test, feature = "test-support"))]
 pub use worktree::test_support;
 pub use worktree::{
-    Checkout, GitError, REPOSITORY_ENV, approved_commands_path, create_worktree, remove_worktree,
-    rename_worktree_branch, unfinished_work, worktree_branch, worktree_path,
+    Checkout, GitError, REPOSITORY_ENV, approved_commands_path, create_worktree, data_directory,
+    remove_worktree, rename_worktree_branch, unfinished_work, worktree_branch, worktree_path,
 };

@@ -418,8 +418,13 @@ fn project_sessions(root: &Path) -> Result<PathBuf, SetupError> {
     Ok(session::sessions_dir(&app_dir(dirs::data_dir())?, root))
 }
 
-/// Returns the user's settings.
-fn load_settings() -> Result<Config, SetupError> {
+/// Returns the user's settings, which every Session readied from now on runs by. An interface
+/// reads them itself for what it must know before any Session is open, such as the Connections a
+/// new Session can start on.
+///
+/// # Errors
+/// Fails if the operating system gives no place for settings, or the settings are unreadable.
+pub fn load_settings() -> Result<Config, SetupError> {
     let path = app_dir(dirs::config_dir())?.join("config.toml");
     Ok(Config::load(&path)?)
 }

@@ -1,4 +1,4 @@
-//! Tests of the window with several Sessions: switching between them, the sidebar, and the
+//! Tests of the window with several Sessions: switching between them, the Sessions List, and the
 //! Human Commands that open, archive and rename them.
 
 use std::cell::RefCell;
@@ -26,7 +26,7 @@ fn window_with(
     (dir, Window::open(ready), done)
 }
 
-/// Returns the ids of the window's Sessions in the order the sidebar lists them.
+/// Returns the ids of the window's Sessions in the order the Sessions List lists them.
 fn listed(window: &Window) -> Vec<String> {
     let queue = window.queue();
     queue
@@ -35,8 +35,8 @@ fn listed(window: &Window) -> Vec<String> {
         .collect()
 }
 
-/// Returns how the sidebar shows the Session with id `id`.
-fn row_of(window: &Window, id: &str) -> sidebar::Row {
+/// Returns how the Sessions List shows the Session with id `id`.
+fn row_of(window: &Window, id: &str) -> sessions_list::Row {
     let index = window
         .position(id)
         .expect("the window should have the Session");
@@ -73,7 +73,7 @@ async fn until_turn_ends_in(
 /// Describes the Session with id `id` stored in `dir`, which the person started by saying
 /// "session" and its id, last changed `age` seconds before now. It is stored, blank, unless the
 /// test already has.
-fn summary(dir: &Path, id: &str, age: u64) -> SessionSummary {
+pub(super) fn summary(dir: &Path, id: &str, age: u64) -> SessionSummary {
     if !path_of(dir, id).exists() {
         store(dir, id, &[]);
     }
@@ -100,26 +100,28 @@ fn with_stored() -> (TempDir, Window) {
 }
 
 #[tokio::test]
-async fn a_new_session_opens_beside_the_others_and_is_shown() {
-    let (_dir, mut window) = window(vec![]);
+async fn the_new_command_opens_an_empty_session_view_beside_the_others_and_starts_nothing() {
+    let (_dir, mut window, done) = window_with(vec![], |_, _| {});
 
     let _ = send(&mut window, "/new");
 
-    assert_eq!(window.views.len(), 2);
-    assert_eq!(window.view_ref().id(), "2");
-    assert_eq!(blocks(&window), []);
+    assert_eq!(super::layout_keys::shape(&window), "h[list 1 new*]");
+    assert_eq!(window.views.len(), 1);
+    assert!(window.on_screen().is_none());
+    assert_eq!(done.borrow().started, []);
 }
 
 #[tokio::test]
-async fn the_new_button_and_its_shortcut_open_a_session() {
-    let (_dir, mut window) = window(vec![]);
+async fn the_new_button_and_its_shortcut_open_empty_session_views() {
+    let (_dir, mut window, done) = window_with(vec![], |_, _| {});
 
     interact(&mut window, |ui| {
         let _ = ui.click("New").unwrap();
     });
     let _ = window.update(Message::NewSession);
 
-    assert_eq!(window.view_ref().id(), "3");
+    assert_eq!(super::layout_keys::shape(&window), "h[list 1 new new*]");
+    assert_eq!(done.borrow().started, []);
 }
 
 #[tokio::test]
@@ -132,15 +134,18 @@ async fn sessions_run_side_by_side() {
     until_asked(&mut window, &mut first).await;
     let _ = send(&mut window, "/new");
 
-    let mut second = reports_of(&window, "2");
     let _ = send(&mut window, "hello");
+    let mut second = reports_of(&window, "2");
     until_turn_ends_in(&mut window, "2", &mut second).await;
 
     assert_eq!(
         blocks(&window).last(),
         Some(&Block::Reply("from two".into()))
     );
-    assert_eq!(row_of(&window, "1").activity, sidebar::Activity::Blocked);
+    assert_eq!(
+        row_of(&window, "1").activity,
+        sessions_list::Activity::Blocked
+    );
     let _ = window.update(Message::Show("1".into()));
     assert!(simulator(window.view()).find("touch ran").is_ok());
 }
@@ -150,14 +155,15 @@ async fn a_turn_that_ends_unseen_is_marked_until_its_session_is_shown() {
     let (_dir, mut window) = window(vec![Ok(reply("done"))]);
     let mut first = reports_of(&window, "1");
     let _ = send(&mut window, "go");
-    let _ = send(&mut window, "/new");
+    start_new(&mut window);
+    close_view(&mut window, "1");
 
     until_turn_ends_in(&mut window, "1", &mut first).await;
 
-    assert_eq!(row_of(&window, "1").activity, sidebar::Activity::Done);
+    assert_eq!(row_of(&window, "1").activity, sessions_list::Activity::Done);
     assert_eq!(blocks(&window), []);
     let _ = window.update(Message::Show("1".into()));
-    assert_eq!(row_of(&window, "1").activity, sidebar::Activity::Idle);
+    assert_eq!(row_of(&window, "1").activity, sessions_list::Activity::Idle);
     assert_eq!(blocks(&window).last(), Some(&Block::Reply("done".into())));
 }
 
@@ -167,10 +173,14 @@ async fn a_failed_turn_on_another_session_is_marked() {
     let mut first = reports_of(&window, "1");
     let _ = send(&mut window, "go");
     let _ = send(&mut window, "/new");
+    close_view(&mut window, "1");
 
     until_turn_ends_in(&mut window, "1", &mut first).await;
 
-    assert_eq!(row_of(&window, "1").activity, sidebar::Activity::Failed);
+    assert_eq!(
+        row_of(&window, "1").activity,
+        sessions_list::Activity::Failed
+    );
 }
 
 #[tokio::test]
@@ -181,14 +191,14 @@ async fn what_the_person_typed_stays_with_its_session() {
     }
 
     let _ = window.update(Message::NewSession);
-    assert_eq!(window.view_ref().prompt.draft().text, "");
+    assert_eq!(unstarted_ref(&window).prompt.draft().text, "");
     let _ = window.update(Message::Show("1".into()));
 
     assert_eq!(window.view_ref().prompt.draft().text, "half done");
 }
 
 #[tokio::test]
-async fn the_sidebar_lists_sessions_longest_wait_first() {
+async fn the_sessions_list_lists_sessions_longest_wait_first() {
     let (_dir, window) = with_stored();
 
     assert_eq!(listed(&window), ["2", "3", "4", "1"]);
@@ -199,24 +209,24 @@ async fn the_sidebar_lists_sessions_longest_wait_first() {
 }
 
 #[tokio::test]
-async fn the_sidebar_draws_no_activity_words_and_cuts_long_names_short() {
+async fn the_sessions_list_draws_no_activity_words_and_cuts_long_names_short() {
     let dir = TempDir::new().unwrap();
     let mut ready = readied(dir.path(), vec![], &[]);
     let mut long = summary(dir.path(), "2", 30);
-    long.name = Some("a name far too long to fit in the sidebar".into());
+    long.name = Some("a name far too long to fit in the Sessions List".into());
     ready.stored = vec![long];
     let window = Window::open(ready);
 
     let mut ui = simulator(window.view());
 
     assert!(ui.find("a name far too long to fit i..").is_ok());
-    for hidden in ["a name far too long to fit in the sidebar", "idle"] {
+    for hidden in ["a name far too long to fit in the Sessions List", "idle"] {
         assert!(ui.find(hidden).is_err(), "{hidden} should only be a hint");
     }
 }
 
 #[tokio::test]
-async fn a_click_in_the_sidebar_shows_that_session_and_resumes_it() {
+async fn a_click_in_the_sessions_list_shows_that_session_and_resumes_it() {
     let (_dir, mut window) = with_stored();
     assert!(!window.views[window.position("3").unwrap()].has_agent());
 
@@ -226,18 +236,6 @@ async fn a_click_in_the_sidebar_shows_that_session_and_resumes_it() {
 
     assert_eq!(window.view_ref().id(), "3");
     assert!(window.view_ref().has_agent());
-}
-
-#[tokio::test]
-async fn keys_move_through_the_sidebar_and_wrap() {
-    let (_dir, mut window) = with_stored();
-
-    let _ = window.update(Message::NextSession);
-    assert_eq!(window.view_ref().id(), "2");
-    let _ = window.update(Message::PreviousSession);
-    assert_eq!(window.view_ref().id(), "1");
-    let _ = window.update(Message::PreviousSession);
-    assert_eq!(window.view_ref().id(), "4");
 }
 
 #[tokio::test]
@@ -270,14 +268,22 @@ async fn a_session_that_cannot_open_leaves_the_person_where_they_were() {
     let mut window = Window::open(ready);
 
     let _ = window.update(Message::Show("2".into()));
-    let _ = send(&mut window, "/new");
-
     assert_eq!(window.view_ref().id(), "1");
-    let failed = [
-        notice("could not open the Session: the Session is open elsewhere"),
-        notice("could not start a new Session: the Session is open elsewhere"),
+    let failed = notice("could not open the Session: the Session is open elsewhere");
+    assert_eq!(blocks(&window), [failed]);
+
+    let _ = send(&mut window, "/new");
+    let _ = send(&mut window, "hello");
+    let _ = window.update(Message::Show("2".into()));
+
+    let unstarted = unstarted_ref(&window);
+    assert_eq!(unstarted.prompt.draft().text, "hello");
+    let told = [
+        "could not start a new Session: the Session is open elsewhere",
+        "could not open the Session: the Session is open elsewhere",
     ];
-    assert_eq!(blocks(&window), failed);
+    assert_eq!(unstarted.notices, told);
+    assert_eq!(super::layout_keys::shape(&window), "h[list 1 new*]");
 }
 
 #[tokio::test]
@@ -286,7 +292,7 @@ async fn interrupting_refuses_to_quit_over_work_in_another_session() {
     let mut first = reports_of(&window, "1");
     let _ = send(&mut window, "go");
     until_asked(&mut window, &mut first).await;
-    let _ = send(&mut window, "/new");
+    start_new(&mut window);
 
     assert_eq!(window.update(Message::Interrupt).units(), 0);
 
@@ -337,15 +343,18 @@ async fn a_parked_session_that_cannot_open_stays_parked_and_says_so() {
 
     let window = Window::open(ready);
 
-    assert_eq!(row_of(&window, "2").activity, sidebar::Activity::Parked);
+    assert_eq!(
+        row_of(&window, "2").activity,
+        sessions_list::Activity::Parked
+    );
     let failed = notice("could not carry on a Session: the Session is open elsewhere");
     assert_eq!(blocks(&window), [failed]);
 }
 
 #[tokio::test]
-async fn archiving_puts_the_session_away_and_moves_on_to_the_queue() {
+async fn archiving_puts_the_session_away_and_leaves_the_others_as_they_were() {
     let (_dir, mut window, done) = window_with(vec![], |_, _| {});
-    let _ = send(&mut window, "/new");
+    start_new(&mut window);
 
     let _ = send(&mut window, "/archive");
 
@@ -355,13 +364,42 @@ async fn archiving_puts_the_session_away_and_moves_on_to_the_queue() {
 }
 
 #[tokio::test]
-async fn archiving_the_last_session_starts_a_new_one() {
+async fn archiving_the_only_session_view_closes_it_and_opens_nothing_in_its_place() {
     let (_dir, mut window, done) = window_with(vec![], |_, _| {});
 
     let _ = send(&mut window, "/archive");
 
     assert_eq!(done.borrow().archived, ["1"]);
-    assert_eq!(listed(&window), ["2"]);
+    assert_eq!(listed(&window), Vec::<String>::new());
+    assert!(window.on_screen().is_none());
+    let left: Vec<_> = window.layout.contents().into_iter().collect();
+    assert!(
+        matches!(left[..], [(_, Content::SessionsList(_))]),
+        "only the Sessions List should be left"
+    );
+}
+
+#[tokio::test]
+async fn archiving_does_nothing_unless_a_session_view_has_focus() {
+    let (_dir, mut window, done) = window_with(vec![], |_, _| {});
+    let (list, _) = window.layout.contents()[0];
+
+    let _ = window.update(Message::Focus(list));
+    let _ = window.update(Message::Archive);
+
+    assert_eq!(done.borrow().archived.len(), 0);
+    assert_eq!(listed(&window), ["1"]);
+}
+
+#[tokio::test]
+async fn command_w_closes_the_session_view_and_archives_nothing() {
+    let (_dir, mut window, done) = window_with(vec![], |_, _| {});
+
+    super::layout_keys::heard(&mut window, super::layout_keys::command_w());
+
+    assert_eq!(done.borrow().archived.len(), 0);
+    assert_eq!(listed(&window), ["1"]);
+    assert_eq!(super::layout_keys::shape(&window), "list*");
 }
 
 #[tokio::test]
@@ -392,9 +430,23 @@ async fn work_that_would_be_lost_stops_archiving_unless_forced() {
 }
 
 #[tokio::test]
+async fn archiving_a_session_beside_another_closes_its_session_view_and_opens_none() {
+    let (_dir, mut window, done) = window_with(vec![], |_, _| {});
+    start_new(&mut window);
+
+    let _ = send(&mut window, "/archive");
+
+    assert_eq!(done.borrow().archived, ["2"]);
+    assert_eq!(listed(&window), ["1"]);
+    assert_eq!(window.view_ref().id(), "1");
+    assert_eq!(window.layout.contents().len(), 2);
+}
+
+#[tokio::test]
 async fn archiving_from_the_menu_puts_the_session_away_and_moves_on() {
     let (_dir, mut window, done) = window_with(vec![], |_, _| {});
-    let _ = send(&mut window, "/new");
+    start_new(&mut window);
+    close_view(&mut window, "1");
 
     interact(&mut window, |ui| {
         let _ = ui.click("Session").unwrap();
@@ -416,17 +468,7 @@ async fn the_archive_menu_item_does_nothing_while_a_turn_runs() {
     let mut ui = simulator(window.view());
     let _ = ui.click("Archive").unwrap();
 
-    assert_eq!(ui.into_messages().count(), 0);
-}
-
-#[tokio::test]
-async fn being_unable_to_move_on_keeps_the_session_on_screen() {
-    let (_dir, mut window, done) = window_with(vec![], |_, sessions| sessions.broken = true);
-
-    let _ = send(&mut window, "/archive");
-
-    assert_eq!(done.borrow().archived.len(), 0);
-    assert_eq!(window.view_ref().id(), "1");
+    assert_eq!(said(ui.into_messages()).len(), 0);
 }
 
 #[tokio::test]
@@ -455,7 +497,7 @@ async fn a_name_that_cannot_be_stored_changes_nothing() {
 #[tokio::test]
 async fn a_rebuild_relaunches_into_the_session_on_screen() {
     let (dir, mut window) = building_with(built_at_once, vec![]);
-    let _ = send(&mut window, "/new");
+    start_new(&mut window);
 
     let built = produced(send(&mut window, "/rebuild")).await;
     for message in built {
@@ -469,26 +511,6 @@ async fn a_rebuild_relaunches_into_the_session_on_screen() {
 /// Returns the key `character` as pressed.
 fn character(character: &str) -> keyboard::Key {
     Key::Character(character.into())
-}
-
-#[test]
-fn shortcuts_are_pressed_with_the_command_key() {
-    let command = Modifiers::COMMAND;
-    let shortcuts = [
-        (Key::Named(Named::Enter), "Submit"),
-        (character("n"), "NewSession"),
-        (character("]"), "NextSession"),
-        (character("["), "PreviousSession"),
-        (character("g"), "LongestWaiting"),
-        (character("w"), "Archive"),
-    ];
-    for (key, message) in shortcuts {
-        let found = command_shortcut(&key, command).map(|m| format!("{m:?}"));
-        assert_eq!(found.as_deref(), Some(message));
-        assert!(command_shortcut(&key, Modifiers::empty()).is_none());
-    }
-    assert!(command_shortcut(&character("q"), command).is_none());
-    assert!(command_shortcut(&Key::Named(Named::Tab), command).is_none());
 }
 
 #[tokio::test]
@@ -509,7 +531,7 @@ async fn a_shortcut_pressed_in_the_prompt_reaches_the_window() {
         repeat: false,
     })]);
 
-    let messages: Vec<_> = ui.into_messages().collect();
+    let messages = said(ui.into_messages());
     assert!(
         messages.iter().any(|m| matches!(m, Message::NewSession)),
         "{messages:?}"
@@ -530,16 +552,16 @@ async fn the_session_menu_renames_and_starts_sessions_then_closes() {
 
     click(&mut window, "Session");
     click(&mut window, "Rename");
-    assert_eq!(window.menu, Menu::Renaming(String::new()));
+    assert_eq!(*window.open_menu(), Menu::Renaming(String::new()));
     let _ = window.update(Message::Menu(MenuEvent::RenameEdited("planned".into())));
     let _ = window.update(Message::Renamed);
     assert_eq!(row_of(&window, "1").name, "planned");
-    assert_eq!(window.menu, Menu::Closed);
+    assert_eq!(*window.open_menu(), Menu::Closed);
 
     click(&mut window, "Session");
     click(&mut window, "New in main checkout");
-    assert_eq!(window.view_ref().id(), "2");
-    assert_eq!(window.menu, Menu::Closed);
+    assert_eq!(super::layout_keys::shape(&window), "h[list 1 new-main*]");
+    assert_eq!(*window.open_menu(), Menu::Closed);
     assert_eq!(window.update(Message::Renamed).units(), 0);
 }
 
@@ -556,7 +578,7 @@ async fn a_click_outside_the_open_menu_closes_it() {
         ]);
     });
 
-    assert_eq!(window.menu, Menu::Closed);
+    assert_eq!(*window.open_menu(), Menu::Closed);
 }
 
 #[tokio::test]
@@ -575,7 +597,7 @@ async fn a_connection_chosen_from_the_menu_shows_in_the_bar_and_says_when_it_app
     let switched = notice("runs on openai from the next Turn");
     assert_eq!(blocks(&window).last(), Some(&switched));
     assert!(simulator(window.view()).find("Connection: openai").is_ok());
-    assert_eq!(window.menu, Menu::Closed);
+    assert_eq!(*window.open_menu(), Menu::Closed);
 }
 
 #[tokio::test]
@@ -587,7 +609,7 @@ async fn the_connection_command_switches_or_opens_the_list() {
     assert_eq!(blocks(&window).last(), Some(&refused));
 
     let _ = send(&mut window, "/connection");
-    assert_eq!(window.menu, Menu::Connections);
+    assert_eq!(*window.open_menu(), Menu::Connections);
     let mut ui = simulator(window.view());
     assert!(ui.find("openai").is_ok() && ui.find("anthropic").is_ok());
 }

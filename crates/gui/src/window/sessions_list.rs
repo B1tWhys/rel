@@ -1,27 +1,30 @@
 //! The list of Sessions beside the one on screen, which shows at a glance which ones need the
-//! person.
+//! person: how a Sessions List and its rows are drawn. Where its cursor rests and what moves it
+//! is in `list_cursor`.
 
 use std::time::Duration;
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::Wrapping;
-use iced::widget::{Column, Text, button, column, row, scrollable, space, text};
-use iced::{Element, Fill};
+use iced::widget::{
+    Column, Scrollable, Text, button, column, opaque, row, scrollable, space, stack, text,
+};
+use iced::{Element, Fill, Theme};
 use lucide_icons::Icon;
 
-use super::{Message, SPACING};
+use super::content::{Listed, Part};
+use super::menu::{self, Menu};
+use super::{Message, SPACING, click_outside};
 use crate::hint::hint;
+use crate::layout::PanelId;
 use crate::theme;
 
-/// How wide the sidebar is, in logical pixels.
-const WIDTH: f32 = 260.0;
-
-/// The most characters of a Session Name that the sidebar shows, after which it is cut short.
+/// The most characters of a Session Name that the Sessions List shows, after which it is cut short.
 const MAX_NAME_CHARS: usize = 28;
 
 /// How wide the room for a row's activity icon is, in logical pixels, which is the same for every
 /// icon so that the names line up.
-const ICON_WIDTH: f32 = 18.0;
+pub const ICON_WIDTH: f32 = 18.0;
 
 /// What a Session is doing, as far as the person needs to know at a glance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +69,7 @@ impl Activity {
     }
 }
 
-/// One Session as the sidebar shows it.
+/// One Session as the Sessions List shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
     /// The Session's id, which a click on the row shows.
@@ -90,51 +93,97 @@ impl Row {
     }
 
     /// Draws the row as a button that shows its Session. The Session on screen stands out, and
-    /// one that needs the person is drawn as a warning.
-    fn view(self, on_screen: bool) -> Element<'static, Message> {
-        let icon = Text::from(self.activity.icon())
-            .width(ICON_WIDTH)
-            .align_x(Horizontal::Center);
+    /// one that needs the person is drawn as a warning. The row under a focused Sessions List's
+    /// `cursor` gets an edge of its own, which shows whether or not it is the Session on screen.
+    fn view(self, on_screen: bool, cursor: bool) -> Element<'static, Message> {
         let label = row![
-            hint(icon, self.status()),
+            hint(mark(self.activity), self.status()),
             name(&self.name),
             space::horizontal(),
             self.waiting.map(|waited| text(age(waited))),
         ]
         .spacing(SPACING)
         .align_y(Vertical::Center);
-        let style = match (on_screen, self.activity) {
-            (true, _) => button::primary,
-            (false, Activity::Blocked | Activity::Failed) => button::danger,
-            (false, _) => theme::quiet,
-        };
-        button(label)
-            .style(style)
-            .width(Fill)
-            .on_press(Message::Show(self.id))
-            .into()
+        let drawn = style(on_screen, self.activity);
+        let row = button(label).width(Fill).on_press(Message::Show(self.id));
+        if cursor {
+            row.style(move |theme, status| theme::under_cursor(&drawn(theme, status)))
+                .into()
+        } else {
+            row.style(drawn).into()
+        }
     }
 }
 
-/// Draws the sidebar: `rows` in queue order, with the one at position `on_screen` marked, and a
-/// button that starts a new Session.
-pub fn view(rows: Vec<Row>, on_screen: usize) -> Element<'static, Message> {
-    let listed = rows
-        .into_iter()
-        .enumerate()
-        .map(|(index, row)| row.view(index == on_screen));
-    let heading = row![
-        text("Sessions"),
-        space::horizontal(),
-        button("New").on_press(Message::NewSession)
-    ];
-    column![
-        heading,
-        scrollable(Column::with_children(listed).spacing(SPACING / 2.0))
+/// How far apart the rows of a Sessions List are, in logical pixels.
+pub const ROW_GAP: f32 = SPACING / 2.0;
+
+/// How a button for one Session is drawn, given its status.
+pub type Style = fn(&Theme, button::Status) -> button::Style;
+
+/// Returns how a button for a Session doing `activity` is drawn, as a Sessions List row and a
+/// tab are: in the theme's main color if `chosen`, as the Session on screen or the tab on show
+/// is, and otherwise as a warning if the Session needs the person, or quietly if not.
+pub fn style(chosen: bool, activity: Activity) -> Style {
+    match (chosen, activity) {
+        (true, _) => button::primary,
+        (false, Activity::Blocked | Activity::Failed) => button::danger,
+        (false, _) => theme::quiet,
+    }
+}
+
+/// Draws the icon that marks a Session doing `activity`, in room as wide for every icon so that
+/// the words after it line up.
+pub fn mark(activity: Activity) -> Text<'static> {
+    Text::from(activity.icon())
+        .width(ICON_WIDTH)
+        .align_x(Horizontal::Center)
+}
+
+/// Every Session as each Sessions List shows them.
+pub struct Listing {
+    /// The Sessions in queue order.
+    pub rows: Vec<Row>,
+    /// The position in `rows` of the Session that stands out, if one does.
+    pub on_screen: Option<usize>,
+}
+
+/// Draws the Sessions List `panel`, which keeps `listed`: the Sessions of `listing` under its
+/// bar, with the row under its cursor marked and any open part of its menu hanging from the bar
+/// over them. A click on the Sessions outside an open menu closes it.
+///
+/// What comes and goes keeps a place of its own, as in a Session View (ADR-0014), so opening the
+/// menu leaves the list where it was scrolled.
+pub fn view(listing: Listing, listed: &Listed, panel: PanelId) -> Element<'static, Message> {
+    let open = listed.menu != Menu::Closed;
+    let cursor = listed.cursor.as_ref().and_then(|cursor| {
+        let mut ids = listing.rows.iter().map(|row| row.id.as_str());
+        ids.position(|id| id == cursor.session())
+    });
+    let body = stack![
+        rows(listing, cursor).id(Part::List.id(panel)).height(Fill),
+        click_outside(open),
+        opaque(menu::list_dropdown(&listed.menu)),
     ]
-    .spacing(SPACING)
-    .width(WIDTH)
-    .into()
+    .width(Fill)
+    .height(Fill);
+    column![menu::list_bar(&listed.menu), body]
+        .spacing(SPACING)
+        .width(Fill)
+        .height(Fill)
+        .into()
+}
+
+/// Draws the Sessions of `listing` alone, as a Sessions List does and as an Empty Session View
+/// offers them to choose from, scrolling if they do not fit. The row at `cursor`, counting from
+/// 0, is marked as under the cursor.
+pub fn rows(listing: Listing, cursor: Option<usize>) -> Scrollable<'static, Message> {
+    let Listing { rows, on_screen } = listing;
+    let listed = rows.into_iter().enumerate().map(|(index, row)| {
+        let at = Some(index);
+        row.view(at == on_screen, at == cursor)
+    });
+    scrollable(Column::with_children(listed).spacing(ROW_GAP))
 }
 
 /// Returns `age` in the largest whole unit that suits it.
@@ -157,7 +206,7 @@ fn name(name: &str) -> Element<'static, Message> {
     }
 }
 
-/// Returns the first line of `name`, cut short, if it is too long for the sidebar or has more
+/// Returns the first line of `name`, cut short, if it is too long for the Sessions List or has more
 /// lines, and `None` if it fits as it is.
 fn cut_short(name: &str) -> Option<String> {
     let line = name.lines().next().unwrap_or_default();

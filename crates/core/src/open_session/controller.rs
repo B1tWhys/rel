@@ -253,27 +253,7 @@ impl SessionController {
     /// Returns the prompt that runs the Skill the slash-prefixed `line` names, with the rest of
     /// the line added after its instructions, or why there is none.
     pub(crate) fn skill_prompt(&self, line: &str) -> Result<String, Refusal> {
-        let request = line.trim_start_matches('/');
-        let (name, added) = request
-            .split_once(char::is_whitespace)
-            .unwrap_or((request, ""));
-        match commands::find_skill(&self.skills, name) {
-            Lookup::Found(skill) => {
-                let loaded =
-                    commands::load_skill(skill).map_err(|error| Refusal::UnreadableSkill {
-                        name: name.to_owned(),
-                        error: error.to_string(),
-                    })?;
-                Ok(format!("{loaded}\n\n{}", added.trim())
-                    .trim_end()
-                    .to_owned())
-            }
-            Lookup::Ambiguous(names) => Err(Refusal::AmbiguousSkill {
-                name: name.to_owned(),
-                names: names.into_iter().map(str::to_owned).collect(),
-            }),
-            Lookup::Missing => Err(Refusal::UnknownCommand(line.to_owned())),
-        }
+        skill_prompt(&self.skills, line)
     }
 
     /// Cancels the running Turn, if there is one.
@@ -308,6 +288,38 @@ pub struct NoOtherSessions;
 
 impl OpenSessions for NoOtherSessions {
     fn visit(&mut self, _visit: &mut dyn FnMut(&mut SessionController)) {}
+}
+
+/// Returns the prompt that runs the Skill among `skills` that the slash-prefixed `line` names,
+/// with the rest of the line added after its instructions, or why there is none: the line
+/// names no Skill, a bare name that several share, or one that cannot be read.
+///
+/// An interface calls it with the Skills a new Session would have, to refuse a line before it
+/// starts a Session for it.
+///
+/// # Errors
+/// Fails with the [`Refusal`] the Running Harness would give for the line.
+pub fn skill_prompt(skills: &[Skill], line: &str) -> Result<String, Refusal> {
+    let request = line.trim_start_matches('/');
+    let (name, added) = request
+        .split_once(char::is_whitespace)
+        .unwrap_or((request, ""));
+    match commands::find_skill(skills, name) {
+        Lookup::Found(skill) => {
+            let loaded = commands::load_skill(skill).map_err(|error| Refusal::UnreadableSkill {
+                name: name.to_owned(),
+                error: error.to_string(),
+            })?;
+            Ok(format!("{loaded}\n\n{}", added.trim())
+                .trim_end()
+                .to_owned())
+        }
+        Lookup::Ambiguous(names) => Err(Refusal::AmbiguousSkill {
+            name: name.to_owned(),
+            names: names.into_iter().map(str::to_owned).collect(),
+        }),
+        Lookup::Missing => Err(Refusal::UnknownCommand(line.to_owned())),
+    }
 }
 
 #[cfg(test)]
@@ -724,5 +736,46 @@ mod tests {
             .report(&cancelled);
         let quit = harness.in_session(&mut idle, &mut working).interrupt();
         assert_eq!(quit, Some(Outcome::Exit(Exit::Quit)));
+    }
+
+    /// Returns the Skill called `name`, found in `scope`, whose `SKILL.md` is at `path`.
+    fn skill(name: &str, scope: crate::commands::Scope, path: PathBuf) -> Skill {
+        Skill {
+            name: name.into(),
+            description: String::new(),
+            path,
+            scope,
+            model_invocable: true,
+        }
+    }
+
+    #[test]
+    fn a_line_runs_the_skill_it_names_or_is_refused_as_the_harness_would() {
+        use crate::commands::Scope;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("SKILL.md");
+        std::fs::write(&file, "Review the change.").unwrap();
+        let skills = [
+            skill("review", Scope::Project, file),
+            skill("project:docs", Scope::Project, dir.path().join("a")),
+            skill("personal:docs", Scope::Personal, dir.path().join("b")),
+            skill("gone", Scope::Personal, dir.path().join("missing")),
+        ];
+
+        let found = skill_prompt(&skills, "/review the diff").unwrap();
+        assert!(found.contains("Review the change."), "{found}");
+        assert!(found.ends_with("the diff"), "{found}");
+        let unknown = Refusal::UnknownCommand("/nope".into());
+        assert_eq!(skill_prompt(&skills, "/nope"), Err(unknown));
+        let ambiguous = skill_prompt(&skills, "/docs");
+        assert!(
+            matches!(ambiguous, Err(Refusal::AmbiguousSkill { ref names, .. }) if names.len() == 2),
+            "{ambiguous:?}"
+        );
+        let unreadable = skill_prompt(&skills, "/gone");
+        assert!(
+            matches!(unreadable, Err(Refusal::UnreadableSkill { .. })),
+            "{unreadable:?}"
+        );
     }
 }
