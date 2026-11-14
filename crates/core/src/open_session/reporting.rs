@@ -7,7 +7,7 @@ use crate::protocol::{
     ApprovalRequest, Question, QuestionRequest, Reply, ReportSender, Response, SessionReport,
     Verdict,
 };
-use crate::tools::{Approver, Asker};
+use crate::tools::{Approver, Asker, CommandRequest};
 
 /// The Approver that lets the person decide in the interface whether each shell command runs,
 /// while the Turn waits.
@@ -30,14 +30,15 @@ impl ReportingApprover {
 
 #[async_trait]
 impl Approver for ReportingApprover {
-    async fn approve(&self, command: &str, note: Option<&str>) -> Verdict {
+    async fn approve(&self, request: &CommandRequest) -> Verdict {
         let (reply, answer) = Reply::new();
-        let request = ApprovalRequest {
-            command: command.to_owned(),
-            note: note.map(str::to_owned),
+        let approval = ApprovalRequest {
+            command: request.command.clone(),
+            note: request.note.clone(),
+            can_run_in_sandbox: request.can_run_in_sandbox,
             reply,
         };
-        self.reports.send(SessionReport::Approval(request));
+        self.reports.send(SessionReport::Approval(approval));
         answer.await.unwrap_or(Verdict::Deny)
     }
 }
@@ -90,14 +91,20 @@ mod tests {
     async fn the_answer_given_in_the_interface_decides() {
         let (reports, mut received) = channel();
         let approver = ReportingApprover::new(reports);
-        let asking = tokio::spawn(async move { approver.approve("ls", Some("why")).await });
+        let request = CommandRequest {
+            command: "ls".into(),
+            note: Some("why".into()),
+            can_run_in_sandbox: true,
+        };
+        let asking = tokio::spawn(async move { approver.approve(&request).await });
 
-        let Some(SessionReport::Approval(request)) = received.recv().await else {
+        let Some(SessionReport::Approval(received)) = received.recv().await else {
             panic!("expected an approval request");
         };
-        assert_eq!(request.command, "ls");
-        assert_eq!(request.note.as_deref(), Some("why"));
-        request.reply.send(Verdict::Allow);
+        assert_eq!(received.command, "ls");
+        assert_eq!(received.note.as_deref(), Some("why"));
+        assert!(received.can_run_in_sandbox);
+        received.reply.send(Verdict::Allow);
 
         assert_eq!(asking.await.unwrap(), Verdict::Allow);
     }
@@ -145,6 +152,11 @@ mod tests {
         let (reports, received) = channel();
         drop(received);
         let approver = ReportingApprover::new(reports);
-        assert_eq!(approver.approve("ls", None).await, Verdict::Deny);
+        let request = CommandRequest {
+            command: "ls".into(),
+            note: None,
+            can_run_in_sandbox: false,
+        };
+        assert_eq!(approver.approve(&request).await, Verdict::Deny);
     }
 }

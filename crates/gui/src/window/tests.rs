@@ -10,14 +10,14 @@ use iced_test::{Simulator, runtime, simulator};
 use serde_json::json;
 use sstack::connection::scripted::{Scripted, ScriptedProvider};
 use sstack::open_session::SessionState;
-use sstack::protocol::{AgentEvent, ToolCallSummary};
+use sstack::protocol::{AgentEvent, ApprovalRequest, Reply, ToolCallSummary, Verdict};
 use sstack::session::{Entry, Naming, StopReason, ToolCall};
 use tempfile::TempDir;
 
 use super::*;
 use crate::asked::Asking;
 use crate::test_support::{ask_call, bash_call, path_of, readied, reply, typed, worktree_of};
-use crate::transcript::{Approval, Block, Decision};
+use crate::transcript::{Approval, Block, CommandAnswer, Decision};
 
 /// Opens a window on a new Session whose model gives the `script`ed responses in order.
 fn window(script: Vec<Scripted>) -> (TempDir, Window) {
@@ -287,7 +287,7 @@ async fn after_a_relaunch_a_put_off_question_comes_back_as_it_was() {
         .duration_since(waiting.1)
         .unwrap_or_else(|early| early.duration());
     assert!(apart < Duration::from_secs(1), "{apart:?}");
-    let _ = window.update(Message::Answer(true));
+    let _ = window.update(Message::Answer(CommandAnswer::Allow));
     let _ = until_turn_ends_on(&mut window, &mut reports).await;
     assert!(copy.path().join("ran").exists());
 }
@@ -308,7 +308,7 @@ async fn backing_out_of_a_rebuild_asks_again_where_it_asked_before() {
 
     assert_eq!(shown(&window), asked);
     assert_eq!(window.view_ref().queue_position(), waiting);
-    let _ = window.update(Message::Answer(true));
+    let _ = window.update(Message::Answer(CommandAnswer::Allow));
     let _ = until_turn_ends_on(&mut window, &mut reports).await;
     assert!(dir.path().join("ran").exists());
 }
@@ -877,6 +877,7 @@ fn asked_bash(command: &str, decision: Decision, failed: bool) -> Block {
         approval: Some(Approval {
             command: command.into(),
             note: Some(HOST_NOTE.into()),
+            can_run_in_sandbox: false,
             decision,
         }),
     }
@@ -905,7 +906,7 @@ async fn a_shell_command_the_sandbox_cannot_run_runs_once_the_person_allows_it()
     until_asked(&mut window, &mut reports).await;
     assert_eq!(window.view_ref().state(), SessionState::AwaitingAnswer);
 
-    let _ = window.update(Message::Answer(true));
+    let _ = window.update(Message::Answer(CommandAnswer::Allow));
 
     assert_eq!(window.view_ref().state(), SessionState::Working);
     let _ = until_turn_ends_on(&mut window, &mut reports).await;
@@ -919,7 +920,7 @@ async fn a_denied_shell_command_does_not_run_and_its_call_shows_as_failed() {
     let _ = send(&mut window, "go");
     until_asked(&mut window, &mut reports).await;
 
-    let _ = window.update(Message::Answer(false));
+    let _ = window.update(Message::Answer(CommandAnswer::Deny));
     let _ = until_turn_ends_on(&mut window, &mut reports).await;
 
     assert!(!dir.path().join("ran").exists());
@@ -970,7 +971,7 @@ async fn an_answered_question_shrinks_to_its_tool_line_but_is_kept_whole() {
     let _ = send(&mut window, "go");
     until_asked(&mut window, &mut reports).await;
 
-    let _ = window.update(Message::Answer(true));
+    let _ = window.update(Message::Answer(CommandAnswer::Allow));
     let _ = until_turn_ends_on(&mut window, &mut reports).await;
 
     let allowed = asked_bash(command, Decision::Allowed, false);
@@ -1014,7 +1015,7 @@ async fn a_pill_shows_only_while_a_question_waits_out_of_view() {
     let _ = window.update(Message::Scrolled { at_end: false });
     assert!(simulator(window.view()).find(WAITING).is_ok());
 
-    let _ = window.update(Message::Answer(false));
+    let _ = window.update(Message::Answer(CommandAnswer::Deny));
     assert!(simulator(window.view()).find(WAITING).is_err());
 }
 
@@ -1043,7 +1044,7 @@ async fn a_denied_call_says_so_on_its_line() {
     let _ = send(&mut window, "go");
     until_asked(&mut window, &mut reports).await;
 
-    let _ = window.update(Message::Answer(false));
+    let _ = window.update(Message::Answer(CommandAnswer::Deny));
     let _ = until_turn_ends_on(&mut window, &mut reports).await;
 
     let line = r#"Tool: bash {"command":"touch ran"} (denied, failed)"#;
@@ -1079,6 +1080,38 @@ async fn pressing_deny_answers_the_question() {
     });
 
     assert_eq!(window.view_ref().state(), SessionState::Working);
+}
+
+#[tokio::test]
+async fn pressing_run_in_sandbox_answers_the_question() {
+    let (_dir, mut window) = window(vec![]);
+    let call = ToolCallSummary {
+        name: "bash".into(),
+        input: r#"{"command":"touch ran"}"#.into(),
+    };
+    let _ = window.update(Message::Report(
+        "1".into(),
+        SessionReport::Agent(AgentEvent::ToolStarted(call)),
+    ));
+
+    let (reply, mut answer) = Reply::new();
+    let request = ApprovalRequest {
+        command: "touch ran".into(),
+        note: None,
+        can_run_in_sandbox: true,
+        reply,
+    };
+    let _ = window.update(Message::Report(
+        "1".into(),
+        SessionReport::Approval(request),
+    ));
+
+    interact(&mut window, |ui| {
+        let _ = ui.click("Run in sandbox").unwrap();
+    });
+
+    assert_eq!(answer.try_recv(), Ok(Verdict::RunInSandbox));
+    assert_eq!(window.view_ref().state(), SessionState::Idle);
 }
 
 #[tokio::test]

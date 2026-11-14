@@ -24,7 +24,7 @@ use super::sidebar::{Activity, Row};
 use super::{Message, Opened};
 use crate::asked::Asking;
 use crate::reports::Reports;
-use crate::transcript::Transcript;
+use crate::transcript::{CommandAnswer, Transcript};
 
 /// Something that ended while the person was looking at another Session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -322,16 +322,16 @@ impl SessionView {
         !self.approvals.is_empty() || !self.asked.is_empty()
     }
 
-    /// Answers the oldest open question about a shell command, if there is one: `allowed` says
-    /// whether the command may run.
-    pub fn answer(&mut self, allowed: bool) {
+    /// Answers the oldest open question about a shell command, if there is one, with the answer
+    /// the person chose.
+    pub fn answer(&mut self, answer: CommandAnswer) {
         if let Some(question) = self.approvals.pop_front() {
-            question.reply.send(if allowed {
-                Verdict::Allow
-            } else {
-                Verdict::Deny
+            question.reply.send(match answer {
+                CommandAnswer::Allow => Verdict::Allow,
+                CommandAnswer::Deny => Verdict::Deny,
+                CommandAnswer::RunInSandbox => Verdict::RunInSandbox,
             });
-            self.transcript.answered(allowed);
+            self.transcript.answered(answer);
             self.control(SessionController::answered);
         }
     }

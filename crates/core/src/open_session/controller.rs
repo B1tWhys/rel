@@ -581,6 +581,7 @@ mod tests {
         let request = ApprovalRequest {
             command: "touch ran".into(),
             note: None,
+            can_run_in_sandbox: false,
             reply,
         };
         (SessionReport::Approval(request), answer)

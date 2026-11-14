@@ -96,6 +96,8 @@ pub struct ApprovalRequest {
     pub command: String,
     /// Why the person is being asked, if the asker says.
     pub note: Option<String>,
+    /// Whether the person may choose to run the command in the Sandbox instead of on the host.
+    pub can_run_in_sandbox: bool,
     /// Where the person's decision goes. Dropping it unanswered denies the command. Only the
     /// first answer counts, so one sent after a Rebuild put the question off does nothing.
     pub reply: Reply<Verdict>,
@@ -139,10 +141,13 @@ impl<T> Reply<T> {
 /// What became of a question whether the model may run a command on the host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
-    /// The command may run.
+    /// The command may run on the host.
     Allow,
     /// The command may not run, and the model is told so.
     Deny,
+    /// The command may run in the Sandbox instead of on the host, even though the model asked
+    /// for the host. The tool tells the model that in its result.
+    RunInSandbox,
     /// Nobody decided, because a Rebuild put the question off. The call that asked runs again,
     /// asking again, when its Turn carries on.
     Defer,

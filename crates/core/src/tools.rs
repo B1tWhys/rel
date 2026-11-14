@@ -16,12 +16,22 @@ use crate::protocol::{Question, Response, Verdict};
 use crate::session::ToolCall;
 use crate::workspace::Sandbox;
 
+/// A shell command the model wants to run on the host, with what the person needs to decide on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandRequest {
+    /// The command, exactly as it would run.
+    pub command: String,
+    /// Why the person is being asked, if the asker says.
+    pub note: Option<String>,
+    /// Whether the person may choose to run the command in the Sandbox instead.
+    pub can_run_in_sandbox: bool,
+}
+
 /// Someone who decides whether the model may run a command on the host, outside the Sandbox.
 #[async_trait]
 pub trait Approver: Send + Sync {
-    /// Returns whether the model may run `command`, or that the question was put off. `note`,
-    /// if given, tells the person why they are being asked.
-    async fn approve(&self, command: &str, note: Option<&str>) -> Verdict;
+    /// Returns whether the model may run `request.command`, or that the question was put off.
+    async fn approve(&self, request: &CommandRequest) -> Verdict;
 }
 
 /// Someone who answers the model's [`Question`]s.
@@ -37,7 +47,7 @@ pub struct DenyAll;
 
 #[async_trait]
 impl Approver for DenyAll {
-    async fn approve(&self, _command: &str, _note: Option<&str>) -> Verdict {
+    async fn approve(&self, _request: &CommandRequest) -> Verdict {
         Verdict::Deny
     }
 }
@@ -195,7 +205,7 @@ pub mod test_support {
     use async_trait::async_trait;
     use serde_json::{Value, json};
 
-    use super::{Approver, SessionInfo, Tool, ToolBox, ToolError};
+    use super::{Approver, CommandRequest, SessionInfo, Tool, ToolBox, ToolError};
     use crate::connection::ToolSpec;
     use crate::protocol::Verdict;
 
@@ -204,7 +214,7 @@ pub mod test_support {
 
     #[async_trait]
     impl Approver for AllowAll {
-        async fn approve(&self, _command: &str, _note: Option<&str>) -> Verdict {
+        async fn approve(&self, _request: &CommandRequest) -> Verdict {
             Verdict::Allow
         }
     }
@@ -214,7 +224,7 @@ pub mod test_support {
 
     #[async_trait]
     impl Approver for DeferAll {
-        async fn approve(&self, _command: &str, _note: Option<&str>) -> Verdict {
+        async fn approve(&self, _request: &CommandRequest) -> Verdict {
             Verdict::Defer
         }
     }
@@ -278,9 +288,19 @@ pub mod test_support {
 
         async fn run(&self, input: Value) -> Result<String, ToolError> {
             let command = input["command"].as_str().unwrap_or_default();
-            match self.approver.approve(command, None).await {
+            let request = CommandRequest {
+                command: command.to_owned(),
+                note: None,
+                can_run_in_sandbox: false,
+            };
+            match self.approver.approve(&request).await {
                 Verdict::Allow => {}
                 Verdict::Deny => return Err(ToolError::Failed("denied".into())),
+                Verdict::RunInSandbox => {
+                    return Err(ToolError::Failed(
+                        "the fake Sandbox cannot run commands".into(),
+                    ));
+                }
                 Verdict::Defer => return Err(ToolError::Deferred),
             }
             let output = tokio::process::Command::new("sh")

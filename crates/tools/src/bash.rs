@@ -13,7 +13,7 @@ use super::parse_input;
 use super::project::Project;
 use sstack::connection::ToolSpec;
 use sstack::protocol::Verdict;
-use sstack::tools::{Approver, Tool, ToolError};
+use sstack::tools::{Approver, CommandRequest, Tool, ToolError};
 use sstack::workspace::{Failure, Sandbox};
 
 /// How long a command may run before it is stopped.
@@ -22,6 +22,13 @@ const TIMEOUT: Duration = Duration::from_mins(10);
 const MAX_OUTPUT_CHARS: usize = 30_000;
 /// What the approval prompt says about a command the model chose to run outside the Sandbox.
 const ASKED_NOTE: &str = "The model asked to run this outside the Sandbox.";
+/// What the model is told when the person sends a command to the Sandbox instead of the host.
+const CHOSEN_SANDBOX_NOTE: &str =
+    "The user chose to run this in the Sandbox instead of on the host.";
+/// What the model is told when the person sent a command to the Sandbox, but it was unavailable,
+/// so it ran on the host.
+const CHOSEN_SANDBOX_FALLBACK_NOTE: &str = "The user chose to run this in the Sandbox, but the \
+     Sandbox was unavailable, so it ran on the host.";
 
 /// The tool for running shell commands in the project: in the Sandbox without asking,
 /// or on the host once the person approves.
@@ -49,17 +56,53 @@ impl Bash {
             }
             Err(Failure::Unavailable(why)) => {
                 let note = format!("The Sandbox is unavailable, so this runs on the host: {why}");
-                self.on_host(script, &note).await
+                let request = CommandRequest {
+                    command: script.to_owned(),
+                    note: Some(note),
+                    can_run_in_sandbox: false,
+                };
+                self.on_host(request).await
             }
         }
     }
 
-    /// Runs `script` on the host once the person approves, telling them `note`.
-    async fn on_host(&self, script: &str, note: &str) -> Result<String, ToolError> {
-        match self.approver.approve(script, Some(note)).await {
+    /// Runs `request.command` on the host once the person approves, telling them `request.note`.
+    ///
+    /// If the person chooses the Sandbox instead, the result tells the model where the command
+    /// ran.
+    async fn on_host(&self, request: CommandRequest) -> Result<String, ToolError> {
+        let script = request.command.as_str();
+        match self.approver.approve(&request).await {
             Verdict::Allow => render(&finish(self.command(script).output(), TIMEOUT).await?),
+            Verdict::RunInSandbox if request.can_run_in_sandbox => {
+                self.sandboxed_by_choice(script).await
+            }
+            Verdict::RunInSandbox => Err(ToolError::Failed(
+                "the user asked to run this in the Sandbox, but it cannot run there".to_owned(),
+            )),
             Verdict::Deny => Err(ToolError::Failed("the user denied this command".to_owned())),
             Verdict::Defer => Err(ToolError::Deferred),
+        }
+    }
+
+    /// Runs `script` in the Sandbox because the person chose that over the host, and says so in
+    /// the result. If the Sandbox is unavailable, the person is asked again for the host.
+    async fn sandboxed_by_choice(&self, script: &str) -> Result<String, ToolError> {
+        match self.sandbox.run(script, TIMEOUT).await {
+            Ok(output) => with_notice(render(&output), CHOSEN_SANDBOX_NOTE),
+            Err(Failure::TimedOut(limit)) => {
+                Err(ToolError::Failed(format!("timed out after {limit:?}")))
+            }
+            Err(Failure::Unavailable(why)) => {
+                let note = format!("The Sandbox is unavailable, so this runs on the host: {why}");
+                let request = CommandRequest {
+                    command: script.to_owned(),
+                    note: Some(note),
+                    can_run_in_sandbox: false,
+                };
+                let output = Box::pin(self.on_host(request)).await;
+                with_notice(output, CHOSEN_SANDBOX_FALLBACK_NOTE)
+            }
         }
     }
 
@@ -76,6 +119,15 @@ impl Bash {
             command.env_remove(name);
         }
         command
+    }
+}
+
+/// Returns `result` with `note` before its text, unless the question was put off.
+fn with_notice(result: Result<String, ToolError>, note: &str) -> Result<String, ToolError> {
+    match result {
+        Ok(text) => Ok(format!("{note}\n\n{text}")),
+        Err(ToolError::Failed(text)) => Err(ToolError::Failed(format!("{note}\n\n{text}"))),
+        Err(error @ ToolError::Deferred) => Err(error),
     }
 }
 
@@ -163,7 +215,12 @@ impl Tool for Bash {
     async fn run(&self, input: Value) -> Result<String, ToolError> {
         let input: BashInput = parse_input(input)?;
         if input.unsandboxed {
-            self.on_host(&input.command, ASKED_NOTE).await
+            let request = CommandRequest {
+                command: input.command,
+                note: Some(ASKED_NOTE.to_owned()),
+                can_run_in_sandbox: true,
+            };
+            self.on_host(request).await
         } else {
             self.sandboxed(&input.command).await
         }
@@ -203,9 +260,36 @@ mod tests {
 
     #[async_trait]
     impl Approver for Noting {
-        async fn approve(&self, _command: &str, note: Option<&str>) -> Verdict {
-            self.0.lock().unwrap().push(note.map(str::to_owned));
+        async fn approve(&self, request: &CommandRequest) -> Verdict {
+            self.0.lock().unwrap().push(request.note.clone());
             Verdict::Allow
+        }
+    }
+
+    /// An approver that always sends the command to the Sandbox.
+    struct SandboxChooser;
+
+    #[async_trait]
+    impl Approver for SandboxChooser {
+        async fn approve(&self, _request: &CommandRequest) -> Verdict {
+            Verdict::RunInSandbox
+        }
+    }
+
+    /// An approver that sends the first command to the Sandbox and then allows the host.
+    #[derive(Default)]
+    struct SandboxThenHost(Mutex<usize>);
+
+    #[async_trait]
+    impl Approver for SandboxThenHost {
+        async fn approve(&self, _request: &CommandRequest) -> Verdict {
+            let mut calls = self.0.lock().unwrap();
+            *calls += 1;
+            if *calls == 1 {
+                Verdict::RunInSandbox
+            } else {
+                Verdict::Allow
+            }
         }
     }
 
@@ -273,6 +357,46 @@ mod tests {
         assert_eq!(notes[0].as_deref(), Some(ASKED_NOTE));
         let unavailable = notes[1].as_deref().unwrap();
         assert!(unavailable.starts_with("The Sandbox is unavailable, so this runs on the host: "));
+    }
+
+    #[tokio::test]
+    async fn a_command_the_person_redirects_to_the_sandbox_runs_there_and_says_so() {
+        let (_dir, project) = git_project();
+        let tool = tool(
+            project.clone(),
+            sandbox(&project, 0, "inside\n"),
+            Arc::new(SandboxChooser),
+        );
+        let output = tool
+            .run(json!({"command": "echo inside", "unsandboxed": true}))
+            .await
+            .unwrap();
+        assert!(
+            output.starts_with(
+                "The user chose to run this in the Sandbox instead of on the host.\n\n"
+            )
+        );
+        assert!(output.ends_with("inside\n"));
+    }
+
+    #[tokio::test]
+    async fn redirecting_to_a_missing_sandbox_asks_again_for_the_host() {
+        let (dir, project) = git_project();
+        let tool = tool(
+            project.clone(),
+            disabled(),
+            Arc::new(SandboxThenHost::default()),
+        );
+        let output = tool
+            .run(json!({"command": "touch ran", "unsandboxed": true}))
+            .await
+            .unwrap();
+
+        assert!(dir.path().join("ran").exists());
+        assert!(output.starts_with(
+            "The user chose to run this in the Sandbox, but the Sandbox was unavailable, so it \
+             ran on the host.\n\n"
+        ));
     }
 
     #[tokio::test]

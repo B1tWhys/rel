@@ -10,7 +10,7 @@ use tokio::process::Command;
 use super::project::Project;
 use sstack::connection::ToolSpec;
 use sstack::protocol::Verdict;
-use sstack::tools::{Approver, Tool, ToolError};
+use sstack::tools::{Approver, CommandRequest, Tool, ToolError};
 use sstack::workspace::REPOSITORY_ENV;
 
 /// How many times to try before giving up on a main branch that keeps moving.
@@ -196,10 +196,17 @@ impl Tool for Land {
             return Ok(format!("nothing to land: {target} has everything"));
         }
         let branch = self.branch().await?;
-        let request = format!("land {branch} onto {target}");
-        match self.approver.approve(&request, None).await {
+        let request = CommandRequest {
+            command: format!("land {branch} onto {target}"),
+            note: None,
+            can_run_in_sandbox: false,
+        };
+        match self.approver.approve(&request).await {
             Verdict::Allow => self.land_on(&target, &branch).await,
             Verdict::Deny => Err(ToolError::Failed("the user denied this landing".to_owned())),
+            Verdict::RunInSandbox => Err(ToolError::Failed(
+                "a landing cannot run in the Sandbox".to_owned(),
+            )),
             Verdict::Defer => Err(ToolError::Deferred),
         }
     }

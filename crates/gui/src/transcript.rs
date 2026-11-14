@@ -58,9 +58,9 @@ pub struct Transcript {
 /// What pressing things in the transcript sends to the window.
 #[derive(Debug, Clone)]
 pub struct Handlers<Message> {
-    /// Sent when the person answers an open question about a shell command, saying whether it
-    /// may run.
-    pub answer: fn(bool) -> Message,
+    /// Sent when the person answers an open question about a shell command, with the answer they
+    /// chose.
+    pub answer: fn(CommandAnswer) -> Message,
     /// Sent when the person clicks a link in a reply, with the link's address.
     pub open: fn(String) -> Message,
     /// Sent when the person presses the copy button beside a part of the transcript, with the
@@ -105,8 +105,21 @@ pub struct Approval {
     pub command: String,
     /// Why the person is asked, if the asker said.
     pub note: Option<String>,
+    /// Whether the person may choose to run the command in the Sandbox instead.
+    pub can_run_in_sandbox: bool,
     /// Where the question stands.
     pub decision: Decision,
+}
+
+/// How the person answered a question whether a command may run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandAnswer {
+    /// Run it on the host, as the model asked.
+    Allow,
+    /// Do not run it.
+    Deny,
+    /// Run it in the Sandbox instead of on the host.
+    RunInSandbox,
 }
 
 /// Where a question whether a command may run stands.
@@ -114,10 +127,12 @@ pub struct Approval {
 pub enum Decision {
     /// The question waits for the person.
     Open,
-    /// The person let the command run.
+    /// The person let the command run on the host.
     Allowed,
     /// The person refused the command.
     Denied,
+    /// The person sent the command to the Sandbox instead of the host.
+    Sandboxed,
     /// The Turn ended before the person answered, which refuses the command.
     Unanswered,
 }
@@ -155,13 +170,12 @@ impl Transcript {
         }
     }
 
-    /// Notes the person's answer to the oldest open question about a command: `allowed` says
-    /// whether it may run.
-    pub fn answered(&mut self, allowed: bool) {
-        let decision = if allowed {
-            Decision::Allowed
-        } else {
-            Decision::Denied
+    /// Notes the person's answer to the oldest open question about a command.
+    pub fn answered(&mut self, answer: CommandAnswer) {
+        let decision = match answer {
+            CommandAnswer::Allow => Decision::Allowed,
+            CommandAnswer::Deny => Decision::Denied,
+            CommandAnswer::RunInSandbox => Decision::Sandboxed,
         };
         if let Some(approval) = self.open_approvals().next() {
             approval.decision = decision;
@@ -296,6 +310,7 @@ impl Transcript {
         let approval = Approval {
             command: request.command.clone(),
             note: request.note.clone(),
+            can_run_in_sandbox: request.can_run_in_sandbox,
             decision: Decision::Open,
         };
         newest.map(|asked| *asked = Some(approval)).is_some()
@@ -494,16 +509,26 @@ fn copyable<'a, Message: Clone + 'a>(
 
 impl Approval {
     /// Draws the open question: why the person is asked, the whole command, and the buttons
-    /// that send what `answer` makes of whether it may run.
+    /// that send the answer the person chose. The Sandbox button is there only when the asker
+    /// offers that choice.
     fn view<'a, Message: Clone + 'a>(
         &'a self,
-        answer: fn(bool) -> Message,
+        answer: fn(CommandAnswer) -> Message,
     ) -> Element<'a, Message> {
-        let answers = row![
-            button("Allow").on_press(answer(true)),
-            button("Deny").on_press(answer(false)),
-        ]
-        .spacing(SPACING);
+        let mut answers = vec![
+            button("Allow")
+                .on_press(answer(CommandAnswer::Allow))
+                .into(),
+        ];
+        if self.can_run_in_sandbox {
+            answers.push(
+                button("Run in sandbox")
+                    .on_press(answer(CommandAnswer::RunInSandbox))
+                    .into(),
+            );
+        }
+        answers.push(button("Deny").on_press(answer(CommandAnswer::Deny)).into());
+        let answers = row(answers).spacing(SPACING);
         column![]
             .push(self.note.as_deref().map(text))
             .push(text(self.command.as_str()).font(Font::MONOSPACE))
@@ -521,6 +546,7 @@ impl Decision {
             Self::Open => None,
             Self::Allowed => Some("allowed"),
             Self::Denied => Some("denied"),
+            Self::Sandboxed => Some("sandboxed"),
             Self::Unanswered => Some("not answered"),
         }
     }
@@ -532,12 +558,11 @@ fn aside<'a, Message: 'a>(words: impl text::IntoFragment<'a>) -> Element<'a, Mes
 }
 
 /// Draws a tool call as its summary `line`, wrapped to fit, with the question about it in full
-/// below while it is open. Pressing Allow or Deny sends what `answer` makes of whether the command
-/// may run.
+/// below while it is open. Pressing an answer button sends what `answer` makes of the choice.
 fn tool_view<'a, Message: Clone + 'a>(
     line: String,
     approval: Option<&'a Approval>,
-    answer: fn(bool) -> Message,
+    answer: fn(CommandAnswer) -> Message,
 ) -> Element<'a, Message> {
     let line = text(line);
     match approval {

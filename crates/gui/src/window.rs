@@ -38,7 +38,7 @@ use sstack::workspace::Checkout;
 
 use crate::asked::Controls;
 use crate::reports::Reports;
-use crate::transcript::Handlers;
+use crate::transcript::{CommandAnswer, Handlers};
 use crate::vim_prompt::KeyOutcome;
 
 /// The id of the prompt, by which tests find it.
@@ -191,8 +191,8 @@ pub enum Message {
     Submit,
     /// Core reported on the Session with this id.
     Report(String, SessionReport),
-    /// The person answered the question about a shell command: whether it may run.
-    Answer(bool),
+    /// The person answered the question about a shell command.
+    Answer(CommandAnswer),
     /// The person clicked a link in a reply, which leads to this address.
     OpenLink(String),
     /// The person asked to put this text from the transcript on the clipboard.
@@ -317,8 +317,8 @@ impl Window {
                 self.view_mut().scrolled(at_end);
                 Task::none()
             }
-            Message::Answer(allowed) => {
-                self.view_mut().answer(allowed);
+            Message::Answer(answer) => {
+                self.view_mut().answer(answer);
                 Task::none()
             }
             Message::OpenLink(uri) => self.open_link(&uri),
