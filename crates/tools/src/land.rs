@@ -6,6 +6,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio::process::Command;
+use tokio::sync::Mutex;
 
 use super::project::Project;
 use sstack::connection::ToolSpec;
@@ -19,6 +20,8 @@ const ATTEMPTS: usize = 3;
 const HOOK_TIMEOUT: Duration = Duration::from_mins(30);
 /// The most check output to return to the model.
 const MAX_OUTPUT_CHARS: usize = 8_000;
+/// Serializes landings across every Session, so two cannot rebase and fast-forward over each other.
+static LAND_LOCK: Mutex<()> = Mutex::const_new(());
 
 /// The tool that moves a worktree Session's commits onto the main branch, once the person
 /// approves.
@@ -249,6 +252,7 @@ impl Tool for Land {
         };
         match self.approver.approve(&request).await {
             Verdict::Allow => {
+                let _landing = LAND_LOCK.lock().await;
                 let landed = self.land_on(&target, &branch).await?;
                 Ok(self.offer_archive(landed).await)
             }
@@ -269,7 +273,8 @@ mod tests {
     use sstack::workspace::{self, test_support::repository};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::{Notify, oneshot};
 
     use async_trait::async_trait;
 
@@ -293,6 +298,25 @@ mod tests {
         worktree: PathBuf,
         land: Land,
         reports: Arc<Mutex<Vec<SessionReport>>>,
+    }
+
+    /// An Approver that reports when it was asked and waits until told to allow.
+    struct Gated {
+        /// Tells the test that the landing reached the approver.
+        entered: tokio::sync::Mutex<Option<oneshot::Sender<()>>>,
+        /// Lets the test tell the approver to allow the landing.
+        release: Arc<Notify>,
+    }
+
+    #[async_trait]
+    impl Approver for Gated {
+        async fn approve(&self, _request: &CommandRequest) -> Verdict {
+            if let Some(entered) = self.entered.lock().await.take() {
+                let _ = entered.send(());
+            }
+            self.release.notified().await;
+            Verdict::Allow
+        }
     }
 
     /// Makes a [`Fixture`] whose tool has nobody to ask about archiving, so it reports nothing.
@@ -414,6 +438,35 @@ mod tests {
             panic!("the landing should fail");
         };
         assert!(said.contains("a.txt"), "{said}");
+    }
+
+    #[tokio::test]
+    async fn landings_wait_for_the_one_before_them() {
+        let (entered, entered_rx) = oneshot::channel();
+        let release = Arc::new(Notify::new());
+        let f = fixture(Arc::new(Gated {
+            entered: tokio::sync::Mutex::new(Some(entered)),
+            release: release.clone(),
+        }));
+        commit(&f.worktree, "a.txt", "a");
+
+        let held = LAND_LOCK.lock().await;
+        let run = f.land.run(json!({}));
+        tokio::pin!(run);
+
+        tokio::select! {
+            _ = &mut run => panic!("the landing finished before the approver was asked"),
+            entered = entered_rx => entered.unwrap(),
+        }
+        release.notify_one();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(500), &mut run)
+                .await
+                .is_err()
+        );
+        drop(held);
+        run.await.unwrap();
+        assert!(f.dir.path().join("a.txt").exists());
     }
 
     #[tokio::test]
