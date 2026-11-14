@@ -1,0 +1,5 @@
+# A Session records whether it can Rebuild
+
+Rebuild builds the Harness Source and relaunches into the same Session. A Scratch Session has no Harness Source to work on, and a later Session in a project that is not the Harness Source will have none either. We decided to record whether a Session can Rebuild in its Session Metadata, rather than treat that as a property of Scratch Sessions. Scratch Sessions are created unable to Rebuild. Existing Sessions, and new Sessions in projects for now, keep the ability. The interfaces hide the Rebuild button and refuse `/rebuild` for a Session whose metadata says it cannot.
+
+We rejected deriving Rebuild availability from the project on each use. Scratch has no project to compare, and whether a Session can Rebuild is a fact about the Session. We rejected coupling the flag to Scratch, because Sessions in other projects will need it too. We also put off detecting non-Harness projects at Session creation, which would widen this change beyond the feature.

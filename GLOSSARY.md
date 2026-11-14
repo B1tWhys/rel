@@ -10,6 +10,10 @@ A native agent harness that starts minimal and is improved by using it to work o
 One durable conversation between a person and the agent, recorded as an append-only log.
 _Avoid_: Chat, thread, conversation
 
+**Scratch Session**:
+A Session that belongs to no project and gives the model no tools, for questions unrelated to any project.
+_Avoid_: Global session, standalone session
+
 **Session Name**:
 What a person knows a Session by: the name they gave it with `/rename`, or else a short summary of the first thing they said in it.
 _Avoid_: Title, label
