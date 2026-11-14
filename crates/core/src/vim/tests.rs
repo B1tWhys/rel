@@ -280,6 +280,19 @@ mod real {
     }
 
     #[tokio::test]
+    async fn replacing_makes_the_whole_buffer_the_draft_and_stays_in_insert_mode() {
+        let mut vim = Harness::new().await;
+        vim.press("old", |state| state.text == "old").await;
+        vim.vim.replace(Draft {
+            text: "new\nline".into(),
+            cursor: 4,
+        });
+        let state = vim.until(|state| state.text == "new\nline").await;
+        assert_eq!(state.mode, VimMode::Insert);
+        assert_eq!(state.cursor, 4);
+    }
+
+    #[tokio::test]
     async fn pasting_inserts_everything_in_one_piece() {
         let mut vim = Harness::new().await;
         vim.vim.paste("one\ntwo");

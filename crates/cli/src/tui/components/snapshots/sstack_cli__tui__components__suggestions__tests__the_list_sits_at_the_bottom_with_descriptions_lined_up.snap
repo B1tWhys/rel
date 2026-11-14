@@ -1,0 +1,10 @@
+---
+source: crates/cli/src/tui/components/suggestions.rs
+expression: "draw(&list, \"/\", 6)"
+---
+"                              "
+"                              "
+"┌────────────────────────────┐"
+"│/vim      VIM               │"
+"│/rebuild  REBUILD           │"
+"└────────────────────────────┘"

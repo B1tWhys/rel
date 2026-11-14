@@ -157,6 +157,13 @@ async fn forward(nvim: &mut Connection, command: Command) -> io::Result<()> {
             ];
             nvim.notify("nvim_paste", params).await
         }
+        Command::Replace(draft) => {
+            let params = vec![
+                Value::from("sstack_replace(...)"),
+                Value::from(vec![Value::from(draft.text), Value::from(draft.cursor)]),
+            ];
+            nvim.notify("nvim_exec_lua", params).await
+        }
         Command::Resize { rows, columns } => {
             set_size(nvim, "lines", rows).await?;
             set_size(nvim, "columns", columns).await

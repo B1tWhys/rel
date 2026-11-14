@@ -3,9 +3,11 @@
 
 mod human;
 mod skills;
+mod suggestions;
 
 pub use human::{Command, parse_command};
 pub use skills::{
     Location, Lookup, Scope, Skill, claude_directory, discover_skills, find_skill, load_skill,
     skill_locations,
 };
+pub use suggestions::{Suggestion, matching, runnable};

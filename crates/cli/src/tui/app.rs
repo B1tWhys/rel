@@ -684,7 +684,7 @@ mod tests {
         scripted::{Scripted, ScriptedProvider},
     };
     use sstack::session::{self, AssistantEntry, Entry, SessionLog, StopReason, ToolCall};
-    use sstack::vim::Draft;
+    use sstack::vim::{Draft, VimMode, VimState};
     use std::cell::RefCell;
     use std::fs;
     use std::path::PathBuf;
@@ -1062,14 +1062,40 @@ mod tests {
     async fn a_bare_name_that_only_names_skills_with_their_scope_runs_none() {
         let skill = ("review", "---\nname: project:review\n---\nReview.\n");
         let mut h = with_skills(&[skill], vec![]);
+        for character in "/review".chars() {
+            h.app.handle(Event::Key(key(KeyCode::Char(character))));
+        }
+        h.app.handle(Event::Key(key(KeyCode::Esc)));
 
-        assert_eq!(h.enter("/review"), None);
+        assert_eq!(h.app.handle(Event::Key(key(KeyCode::Enter))), None);
 
         let screen = h.screen();
         assert!(
             screen.contains("/review could mean project:review"),
             "{screen}"
         );
+        assert_eq!(h.session(), Vec::new());
+    }
+
+    #[tokio::test]
+    async fn suggestions_offer_skills_and_enter_writes_out_the_one_chosen() {
+        let skill = (
+            "review",
+            "---\nname: project:review\ndescription: Check a change\n---\n",
+        );
+        let mut h = with_skills(&[skill], vec![]);
+        for character in "/rev".chars() {
+            h.app.handle(Event::Key(key(KeyCode::Char(character))));
+        }
+        let screen = h.screen();
+        assert!(
+            screen.contains("/project:review  Check a change"),
+            "{screen}"
+        );
+
+        assert_eq!(h.app.handle(Event::Key(key(KeyCode::Enter))), None);
+
+        assert!(h.screen().contains("> /project:review"));
         assert_eq!(h.session(), Vec::new());
     }
 
@@ -1422,6 +1448,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_session_started_in_vim_offers_suggestions_after_a_slash() {
+        let (sender, _events) = mpsc::unbounded_channel();
+        let dir = tempfile::tempdir().unwrap();
+        let mut wanted = opened(&path_of(&dir, "s"), Arc::new(NeverResponds), &sender);
+        wanted.vim = true;
+        let mut pane = Pane::opened(wanted);
+        pane.update(&Event::Vim(VimEvent::State(VimState {
+            text: "/".into(),
+            cursor: 1,
+            mode: VimMode::Insert,
+            selection: vec![],
+            line_numbers: vec![],
+            cmdline: None,
+            message: None,
+        })));
+        let screen = rows(&drawn(WIDE, 12, |frame| pane.render(frame, frame.area()))).join("\n");
+        assert!(screen.contains("/new"), "{screen}");
+    }
+
+    #[tokio::test]
+    async fn vim_input_offers_commands_after_a_slash() {
+        let mut h = harness(Arc::new(NeverResponds));
+        h.enter("/vim");
+        h.vim_reports(VimEvent::State(VimState {
+            text: "/".into(),
+            cursor: 1,
+            mode: VimMode::Insert,
+            selection: vec![],
+            line_numbers: vec![],
+            cmdline: None,
+            message: None,
+        }));
+        let screen = h.screen();
+        assert!(screen.contains("/new"), "{screen}");
+        assert!(screen.contains("start a Session"), "{screen}");
+    }
+
+    #[tokio::test]
     async fn the_vim_command_does_nothing_before_a_session_can_report() {
         let dir = tempfile::tempdir().unwrap();
         let mut pane = Pane::stored(summary(&dir, "stored", 1));
@@ -1488,6 +1552,18 @@ mod tests {
         h.vim_reports(lost.clone());
         h.vim_reports(lost);
         assert_eq!(h.screen().matches("nvim is not installed").count(), 1);
+    }
+
+    #[cfg(feature = "nvim-tests")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_slash_typed_into_a_real_nvim_offers_suggestions() {
+        let mut h = scripted(vec![]);
+        h.enter("/vim");
+        h.app.handle(Event::Key(key(KeyCode::Char('/'))));
+        h.until(|event| matches!(event, Event::Vim(VimEvent::State(state)) if state.text == "/"))
+            .await;
+        let screen = h.screen();
+        assert!(screen.contains("/new"), "{screen}");
     }
 
     #[cfg(feature = "nvim-tests")]

@@ -8,7 +8,7 @@ use crossterm::event::KeyEvent;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use sstack::agent::AgentHandle;
-use sstack::commands::Skill;
+use sstack::commands::{self, Skill};
 use sstack::connection::Connections;
 use sstack::open_session::{SessionController, SessionState};
 use sstack::protocol::{Replayed, SessionReport, TurnEnd};
@@ -163,6 +163,7 @@ impl Pane {
     /// spares a Session never opened from running one.
     pub fn attach(&mut self, opened: Opened) {
         let parked = self.stored == SessionState::Parked;
+        self.input.offer(commands::runnable(&opened.skills));
         if parked {
             self.keep_put_off_wait();
         }
@@ -391,6 +392,11 @@ impl Pane {
         self.transcript.render(frame, transcript);
         self.status.render(frame, status);
         self.input.render(frame, input);
+        let above = Rect {
+            height: input.y.saturating_sub(area.y),
+            ..area
+        };
+        self.input.render_suggestions(frame, above);
         self.picker.render(frame, area);
         self.approval.render(frame, area);
         self.questions.render(frame, area);

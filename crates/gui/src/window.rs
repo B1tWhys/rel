@@ -491,6 +491,10 @@ impl Window {
                 .into(),
             Input::Vim(vim) => vim.view(),
         };
+        let suggestions = match &view.prompt {
+            Input::Plain(_) => None,
+            Input::Vim(vim) => vim.suggestions_view(),
+        };
         let send = button("Send").on_press(Message::Submit);
         let draining = self.harness.phase().is_draining();
         let interruptible = view.state().in_turn() || draining;
@@ -499,8 +503,11 @@ impl Window {
         let rebuild = button("Rebuild").on_press_maybe((!draining).then_some(Message::Rebuild));
         let progress: Element<'_, Message> = progress(self.harness.phase())
             .map_or_else(|| space().into(), |words| text(words).into());
-        column![menu::bar(current, open), transcript, progress]
-            .push(row![prompt, send, interrupt, rebuild].spacing(SPACING))
+        let mut body = column![menu::bar(current, open), transcript, progress];
+        if let Some(suggestions) = suggestions {
+            body = body.push(suggestions);
+        }
+        body.push(row![prompt, send, interrupt, rebuild].spacing(SPACING))
             .spacing(SPACING)
             .width(Fill)
             .into()
@@ -605,7 +612,7 @@ impl Window {
         if is_alt_c(event) {
             return self.interrupt();
         }
-        match self.view_ref().prompt.key(event) {
+        match self.view_mut().prompt.key(event) {
             KeyOutcome::Paste => clipboard::read().map(Message::Pasted),
             KeyOutcome::Handled | KeyOutcome::Ignored => Task::none(),
         }

@@ -2,11 +2,13 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use iced::Subscription;
 use iced::widget::text_editor;
 use sstack::agent::AgentHandle;
+use sstack::commands::{self, Suggestion};
 use sstack::connection::Connections;
 use sstack::open_session::SessionController;
 use sstack::open_session::SessionState;
@@ -59,6 +61,9 @@ pub struct SessionView {
     unseen: Option<Unseen>,
     /// What the person has typed and not yet sent, and how they type it.
     pub(super) prompt: Input,
+    /// Everything the person can run by name in the Session, offered while they type a name
+    /// after `/`.
+    runnable: Arc<[Suggestion]>,
     /// What has been said in the Session, including before the window opened.
     pub(super) transcript: Transcript,
     /// Questions about shell commands that the Session's Turn is waiting on, oldest first, which
@@ -108,6 +113,7 @@ impl SessionView {
             waits: Waits::since(waiting_since),
             unseen: None,
             prompt: Input::default(),
+            runnable: Arc::from([]),
             transcript: Transcript::default(),
             approvals: VecDeque::new(),
             asked: VecDeque::new(),
@@ -126,8 +132,10 @@ impl SessionView {
             reports,
             sender,
         } = opened;
+        self.runnable = commands::runnable(&run.skills).into();
         if run.vim {
             self.prompt.start_vim();
+            self.prompt.offer(self.runnable.clone());
         }
         let parked = session::is_parked(&run.session).unwrap_or(false);
         if let Ok(Some(since)) = session::put_off_since(&run.session) {
@@ -399,6 +407,7 @@ impl SessionView {
     /// Switches between typing into a real nvim and the plain prompt, keeping what is typed.
     pub fn toggle_vim(&mut self) {
         self.prompt.toggle();
+        self.prompt.offer(self.runnable.clone());
     }
 
     /// Shows what the Session's nvim reported, returning whether it was taken: a report from an

@@ -26,6 +26,7 @@ ignore = "0.4"
 keyring-core = "1"
 mockall = { version = "0.15.0", optional = true }
 nix = { version = "0.31.3", features = ["signal", "user"] }
+nucleo-matcher = "0.3.1"
 regex = "1"
 rmpv = { version = "1", features = ["with-serde"] }
 serde = { version = "1", features = ["derive"] }

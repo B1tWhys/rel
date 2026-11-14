@@ -152,6 +152,8 @@ enum Command {
     Keys(String),
     /// Text to paste in one piece.
     Paste(String),
+    /// Text to make the whole buffer, with its cursor, instead of whatever was there.
+    Replace(Draft),
     /// The new size of the area the text is drawn in.
     Resize {
         /// The height in rows.
@@ -225,6 +227,12 @@ impl Vim {
     /// Inserts `text` in one piece, however long it is and whichever mode nvim is in.
     pub fn paste(&self, text: &str) {
         self.send(Command::Paste(text.to_owned()));
+    }
+
+    /// Replaces the whole buffer with `draft`, leaving the cursor where it says and nvim in Insert
+    /// mode. Used when a suggestion completes what the person typed.
+    pub fn replace(&self, draft: Draft) {
+        self.send(Command::Replace(draft));
     }
 
     /// Tells nvim how big the text area is, so that motions like `gj` and `<C-d>` match the

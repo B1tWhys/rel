@@ -2,6 +2,7 @@
 //! so that it wraps at the same columns nvim moves the cursor by.
 
 use std::ops::Range;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use iced::advanced::text::{Paragraph as _, Text};
@@ -9,10 +10,12 @@ use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::text::{Alignment, LineHeight, Shaping, Span, Wrapping};
 use iced::widget::{column, container, pin, rich_text, row, sensor, space, span, stack, text};
 use iced::{Element, Fill, Font, Pixels, Point, Size, Subscription, Theme, alignment};
+use sstack::commands::Suggestion;
 use sstack::vim::layout::{Wrapped, wrap_to};
 use sstack::vim::{Draft, Vim, VimEvent, VimMode, VimState};
 
 use crate::inbox::Inbox;
+use crate::suggestions::{Choice, SuggestionList};
 use crate::theme::{self, HIGHLIGHT};
 use crate::window::Message;
 
@@ -110,6 +113,8 @@ pub struct VimPrompt {
     events: Inbox<VimEvent>,
     /// What nvim last reported, or the draft until it has.
     state: VimState,
+    /// What is offered while the person types a name after `/`, in Insert mode.
+    suggestions: SuggestionList,
     /// The size of one cell of the grid, in logical pixels.
     cell: Size,
     /// How wide the prompt is, in logical pixels, once the window has laid it out.
@@ -149,6 +154,7 @@ impl VimPrompt {
             vim,
             events,
             state,
+            suggestions: SuggestionList::default(),
             cell: cell_size(),
             width: None,
             size: (0, 0),
@@ -159,6 +165,53 @@ impl VimPrompt {
     /// Returns the text so far, with its cursor.
     pub fn draft(&self) -> Draft {
         Draft::from(&self.state)
+    }
+
+    /// Offers `runnable` while the person types a name after `/`.
+    pub fn offer(&mut self, runnable: Arc<[Suggestion]>) {
+        self.suggestions = SuggestionList::new(runnable);
+        self.sync_suggestions();
+    }
+
+    /// Draws what fits the name being typed after `/`, or nothing if nothing fits.
+    pub fn suggestions_view(&self) -> Option<Element<'_, Message>> {
+        self.suggestions.view()
+    }
+
+    /// Keeps the list in step with what nvim last reported: only Insert mode offers anything.
+    fn sync_suggestions(&mut self) {
+        if self.state.mode == VimMode::Insert {
+            self.suggestions.retype(&self.state.text);
+        } else {
+            self.suggestions.retype("");
+        }
+    }
+
+    /// Does what the person chose from the suggestions, changing the nvim buffer instead of
+    /// sending the key that chose it.
+    fn choose(&mut self, choice: Choice) -> KeyOutcome {
+        match choice {
+            Choice::Handled => {}
+            Choice::Complete(text) => self.replace_with(&text),
+            Choice::Run(_) => self.vim.submit(),
+        }
+        KeyOutcome::Handled
+    }
+
+    /// Replaces what nvim holds with `text`, and shows that until nvim reports the same.
+    fn replace_with(&mut self, text: &str) {
+        self.state.text.clear();
+        self.state.text.push_str(text);
+        self.state.cursor = text.len();
+        self.state.mode = VimMode::Insert;
+        self.state.selection.clear();
+        self.state.cmdline = None;
+        self.state.message = None;
+        self.vim.replace(Draft {
+            text: text.to_owned(),
+            cursor: text.len(),
+        });
+        self.suggestions.retype(text);
     }
 
     /// Returns where what nvim reports comes from. It ends when this prompt is dropped.
@@ -183,17 +236,23 @@ impl VimPrompt {
             }
             VimEvent::Lost { .. } => {}
         }
+        self.sync_suggestions();
         self.fit();
     }
 
     /// Passes a key the person pressed on to nvim, returning what the window still has to do
-    /// about it. Command-V asks to paste, because the Command keys belong to the system.
-    pub fn key(&self, event: &keyboard::Event) -> KeyOutcome {
+    /// about it. Command-V asks to paste, because the Command keys belong to the system. Tab,
+    /// Shift-Tab and Enter act on the suggestions first, while the list is offered.
+    pub fn key(&mut self, event: &keyboard::Event) -> KeyOutcome {
         let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
             return KeyOutcome::Ignored;
         };
         if modifiers.logo() && key.as_ref() == Key::Character("v") {
             return KeyOutcome::Paste;
+        }
+        self.sync_suggestions();
+        if let Some(choice) = self.suggestions.key(event) {
+            return self.choose(choice);
         }
         notation(event).map_or(KeyOutcome::Ignored, |keys| {
             self.vim.send_keys(&keys);
@@ -719,6 +778,27 @@ mod tests {
         let mut prompt = shown("hi", VimMode::Insert);
         prompt.update(&VimEvent::Submitted("hi".into()));
         assert_eq!(prompt.draft(), Draft::default());
+    }
+
+    #[tokio::test]
+    async fn suggestions_show_above_the_prompt_only_in_insert_mode() {
+        let mut prompt = shown("/n", VimMode::Insert);
+        prompt.offer(Arc::from([Suggestion {
+            name: "new".into(),
+            description: "start a Session".into(),
+        }]));
+        assert!(prompt.suggestions_view().is_some());
+
+        prompt.update(&VimEvent::State(VimState {
+            text: "/n".into(),
+            cursor: 2,
+            mode: VimMode::Normal,
+            selection: Vec::new(),
+            line_numbers: Vec::new(),
+            cmdline: None,
+            message: None,
+        }));
+        assert!(prompt.suggestions_view().is_none());
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::ops::Range;
+use std::sync::Arc;
 
 use crossterm::cursor::SetCursorStyle;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -9,10 +10,12 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
+use sstack::commands::Suggestion;
 use sstack::vim::layout::{Wrapped, wrap_to};
 use sstack::vim::{Draft, Vim, VimEvent, VimMode, VimState};
 use unicode_width::UnicodeWidthStr;
 
+use super::suggestions::{Choice, SuggestionList};
 use super::wrap::{BORDER, GUTTER, gutter, normalize_newlines, to_u16};
 use crate::tui::component::{Component, KeyOutcome};
 use crate::tui::event::{Event, SessionSender};
@@ -127,6 +130,8 @@ pub struct VimPrompt {
     vim: Vim,
     /// What nvim last reported, or the draft until it has.
     state: VimState,
+    /// What is offered while the person types a name after `/`, in Insert mode.
+    suggestions: SuggestionList,
     /// The size last given to nvim, as rows then columns. Interior mutability because the area is
     /// only known while drawing.
     size: Cell<(u16, u16)>,
@@ -153,13 +158,75 @@ impl VimPrompt {
         Self {
             vim,
             state,
+            suggestions: SuggestionList::default(),
             size: Cell::default(),
         }
+    }
+
+    /// Offers `runnable` while the person types a name after `/`.
+    pub fn offer(&mut self, runnable: Arc<[Suggestion]>) {
+        self.suggestions = SuggestionList::new(runnable);
+        self.sync_suggestions();
     }
 
     /// Returns the text so far, with its cursor.
     pub fn draft(&self) -> Draft {
         Draft::from(&self.state)
+    }
+
+    /// Draws what fits the name being typed after `/` at the bottom of `above`, over whatever is
+    /// there, if anything fits.
+    pub fn render_suggestions(&self, frame: &mut Frame, above: Rect) {
+        self.suggestions.render(frame, above);
+    }
+
+    /// Keeps the list in step with what nvim last reported: only Insert mode offers anything.
+    fn sync_suggestions(&mut self) {
+        if self.state.mode == VimMode::Insert {
+            self.suggestions.retype(&self.state.text);
+        } else {
+            self.suggestions.retype("");
+        }
+    }
+
+    /// Returns whether `key` can act on the list instead of going to nvim. Only the Xcode-style
+    /// keys are taken, so Esc, arrows and editing keys keep their vim meaning.
+    fn takes_suggestion(&mut self, key: KeyEvent) -> bool {
+        self.sync_suggestions();
+        matches!(
+            (key.modifiers, key.code),
+            (
+                KeyModifiers::NONE,
+                KeyCode::Tab | KeyCode::BackTab | KeyCode::Enter
+            ) | (KeyModifiers::SHIFT, KeyCode::BackTab)
+        )
+    }
+
+    /// Does what the person chose from the suggestions, changing the nvim buffer instead of
+    /// sending the key that chose it.
+    fn choose(&mut self, choice: Choice) -> KeyOutcome {
+        match choice {
+            Choice::Handled => {}
+            Choice::Complete(text) => self.replace_with(&text),
+            Choice::Run(_) => self.vim.submit(),
+        }
+        KeyOutcome::Handled
+    }
+
+    /// Replaces what nvim holds with `text`, and shows that until nvim reports the same.
+    fn replace_with(&mut self, text: &str) {
+        self.state.text.clear();
+        self.state.text.push_str(text);
+        self.state.cursor = text.len();
+        self.state.mode = VimMode::Insert;
+        self.state.selection.clear();
+        self.state.cmdline = None;
+        self.state.message = None;
+        self.vim.replace(Draft {
+            text: text.to_owned(),
+            cursor: text.len(),
+        });
+        self.suggestions.retype(text);
     }
 
     /// Returns how many rows the input needs, border included, to show all the text when it is
@@ -263,11 +330,15 @@ impl VimPrompt {
 impl Component for VimPrompt {
     fn update(&mut self, event: &Event) {
         match event {
-            Event::Vim(VimEvent::State(state)) => self.state = state.clone(),
+            Event::Vim(VimEvent::State(state)) => {
+                self.state = state.clone();
+                self.sync_suggestions();
+            }
             // Nvim empties its buffer next, but anything reading the draft cannot wait for that.
             Event::Vim(VimEvent::Submitted(_)) => {
                 self.state.text.clear();
                 self.state.cursor = 0;
+                self.sync_suggestions();
             }
             Event::Paste(text) => self.vim.paste(&normalize_newlines(text)),
             _ => {}
@@ -278,6 +349,11 @@ impl Component for VimPrompt {
         if key.code == KeyCode::Enter && key.modifiers == KeyModifiers::ALT {
             self.vim.submit();
             return KeyOutcome::Handled;
+        }
+        if self.takes_suggestion(key)
+            && let Some(choice) = self.suggestions.key(key)
+        {
+            return self.choose(choice);
         }
         let Some(keys) = notation(key) else {
             return KeyOutcome::Ignored;
@@ -314,7 +390,7 @@ mod tests {
 
     use super::*;
     use crate::tui::event::EventReceiver;
-    use crate::tui::test_support::{alt, ctrl, drawn, key};
+    use crate::tui::test_support::{alt, ctrl, drawn, key, screen};
 
     /// Returns a press of `code` with `modifiers` held.
     fn with(modifiers: KeyModifiers, code: KeyCode) -> KeyEvent {
@@ -406,6 +482,46 @@ mod tests {
         let (screen, cursor) = draw(&prompt, 30, 4);
         assert_snapshot!(screen);
         assert_eq!(cursor, (8, 1));
+    }
+
+    /// Offers `names` after `/`, each with no description.
+    fn offering(prompt: &mut VimPrompt, names: &[&str]) {
+        let runnable = names.iter().map(|name| Suggestion {
+            name: (*name).to_owned(),
+            description: String::new(),
+        });
+        prompt.offer(runnable.collect());
+    }
+
+    #[tokio::test]
+    async fn tab_cycles_and_enter_writes_out_the_selected_name() {
+        let (mut prompt, _events) = idle_prompt();
+        offering(&mut prompt, &["new", "new-main"]);
+        prompt.update(&Event::Vim(VimEvent::State(state("/n", VimMode::Insert))));
+
+        assert_eq!(prompt.key(key(KeyCode::Tab)), KeyOutcome::Handled);
+        assert_eq!(prompt.key(key(KeyCode::Enter)), KeyOutcome::Handled);
+
+        assert_eq!(prompt.draft().text, "/new-main");
+        assert_eq!(prompt.draft().cursor, "/new-main".len());
+        assert_eq!(prompt.state.mode, VimMode::Insert);
+    }
+
+    #[tokio::test]
+    async fn suggestions_show_above_the_prompt_only_in_insert_mode() {
+        let (mut prompt, _events) = idle_prompt();
+        offering(&mut prompt, &["new"]);
+        prompt.update(&Event::Vim(VimEvent::State(state("/n", VimMode::Insert))));
+        let shown = screen(30, 4, |frame| {
+            prompt.render_suggestions(frame, frame.area());
+        });
+        assert!(shown.iter().any(|row| row.contains("/new")), "{shown:?}");
+
+        prompt.update(&Event::Vim(VimEvent::State(state("/n", VimMode::Normal))));
+        let shown = screen(30, 4, |frame| {
+            prompt.render_suggestions(frame, frame.area());
+        });
+        assert!(shown.iter().all(String::is_empty), "{shown:?}");
     }
 
     #[tokio::test]

@@ -7,6 +7,7 @@ mod prompt;
 mod questions;
 mod sidebar;
 mod status;
+mod suggestions;
 mod transcript;
 mod vim_prompt;
 mod wrap;

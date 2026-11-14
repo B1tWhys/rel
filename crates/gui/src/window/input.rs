@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use iced::Size;
 use iced::widget::text_editor::{self, Cursor, Position};
+use sstack::commands::Suggestion;
 use sstack::vim::{Draft, VimEvent};
 
 use crate::vim_prompt::{KeyOutcome, VimPrompt};
@@ -14,7 +15,7 @@ pub enum Input {
     /// The plain prompt, an ordinary text box.
     Plain(text_editor::Content),
     /// A real nvim.
-    Vim(VimPrompt),
+    Vim(Box<VimPrompt>),
 }
 
 impl Default for Input {
@@ -52,7 +53,15 @@ impl Input {
     /// Must be called inside a Tokio runtime, which runs nvim's side of the conversation.
     pub fn start_vim(&mut self) {
         if let Self::Plain(_) = self {
-            *self = Self::Vim(VimPrompt::start(self.draft()));
+            *self = Self::Vim(Box::new(VimPrompt::start(self.draft())));
+        }
+    }
+
+    /// Has nvim offer `runnable` while the person types a name after `/`. The plain prompt does
+    /// not offer suggestions yet.
+    pub fn offer(&mut self, runnable: Arc<[Suggestion]>) {
+        if let Self::Vim(vim) = self {
+            vim.offer(runnable);
         }
     }
 
@@ -105,7 +114,7 @@ impl Input {
 
     /// Offers nvim a key the person pressed, returning what the window still has to do about
     /// it. The plain prompt hears keys through its own widget instead.
-    pub fn key(&self, event: &iced::keyboard::Event) -> KeyOutcome {
+    pub fn key(&mut self, event: &iced::keyboard::Event) -> KeyOutcome {
         match self {
             Self::Plain(_) => KeyOutcome::Ignored,
             Self::Vim(vim) => vim.key(event),

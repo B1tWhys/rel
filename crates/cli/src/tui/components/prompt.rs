@@ -1,12 +1,16 @@
 //! Where the person types.
 
+use std::sync::Arc;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
+use sstack::commands::Suggestion;
 use sstack::vim::Draft;
 
+use super::suggestions::{Choice, SuggestionList};
 use super::wrap::{BORDER, GUTTER, gutter, normalize_newlines, to_u16, wrap};
 use crate::tui::component::{Component, KeyOutcome};
 use crate::tui::editor::{Edit, Editor};
@@ -101,11 +105,14 @@ const BINDINGS: &[(KeyModifiers, KeyCode, Edit)] = &[
 ///
 /// It submits whatever is typed, leaving the [`App`](crate::tui::app::App) to decide whether that
 /// can happen now. Long input wraps onto more rows, so the App should give it the height
-/// [`Prompt::height`] asks for.
+/// [`Prompt::height`] asks for. While the person types a name after `/`, it offers what they can
+/// run, which the App draws above it with [`Prompt::render_suggestions`].
 #[derive(Debug, Default)]
 pub struct Prompt {
     /// What has been typed since the last submission, and where the cursor is in it.
     editor: Editor,
+    /// What is offered while the person types a name after `/`.
+    suggestions: SuggestionList,
 }
 
 impl Prompt {
@@ -122,11 +129,54 @@ impl Prompt {
         wrap(self.editor.text(), self.editor.cursor(), width)
     }
 
-    /// Creates a prompt with `draft` already typed.
+    /// Creates a prompt with `draft` already typed, which offers nothing after `/` until
+    /// [`Prompt::offer`] gives it something to offer.
     pub fn with_draft(draft: &Draft) -> Self {
         Self {
             editor: Editor::with_text(&draft.text, draft.cursor),
+            suggestions: SuggestionList::default(),
         }
+    }
+
+    /// Offers `runnable` while the person types a name after `/`.
+    pub fn offer(&mut self, runnable: Arc<[Suggestion]>) {
+        self.suggestions = SuggestionList::new(runnable);
+        self.suggestions.retype(self.editor.text());
+    }
+
+    /// Draws what fits the name being typed after `/` at the bottom of `above`, over whatever is
+    /// there, if anything fits.
+    pub fn render_suggestions(&self, frame: &mut Frame, above: Rect) {
+        self.suggestions.render(frame, above);
+    }
+
+    /// Does what the person chose from the suggestions.
+    fn choose(&mut self, choice: Choice) -> KeyOutcome {
+        match choice {
+            Choice::Handled => {}
+            Choice::Complete(text) => {
+                self.editor.take();
+                self.editor.insert_str(&text);
+            }
+            Choice::Run(line) => {
+                self.editor.take();
+                return KeyOutcome::Act(Action::Submit(line));
+            }
+        }
+        KeyOutcome::Handled
+    }
+
+    /// Types or edits with `key`, or submits on Enter.
+    fn type_key(&mut self, key: KeyEvent) -> KeyOutcome {
+        let typed = !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        match key.code {
+            KeyCode::Char(character) if typed => self.editor.insert(character),
+            KeyCode::Enter => return KeyOutcome::Act(Action::Submit(self.editor.take())),
+            _ => return self.edit(key),
+        }
+        KeyOutcome::Handled
     }
 
     /// Hands over what is typed, leaving the prompt empty.
@@ -155,19 +205,17 @@ impl Component for Prompt {
     fn update(&mut self, event: &Event) {
         if let Event::Paste(text) = event {
             self.editor.insert_str(&normalize_newlines(text));
+            self.suggestions.retype(self.editor.text());
         }
     }
 
     fn key(&mut self, key: KeyEvent) -> KeyOutcome {
-        let typed = !key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-        match key.code {
-            KeyCode::Char(character) if typed => self.editor.insert(character),
-            KeyCode::Enter => return KeyOutcome::Act(Action::Submit(self.editor.take())),
-            _ => return self.edit(key),
-        }
-        KeyOutcome::Handled
+        let outcome = match self.suggestions.key(key) {
+            Some(choice) => self.choose(choice),
+            None => self.type_key(key),
+        };
+        self.suggestions.retype(self.editor.text());
+        outcome
     }
 
     fn render(&self, frame: &mut Frame, area: Rect) {
@@ -253,6 +301,69 @@ mod tests {
         assert_eq!(prompt.key(alt(KeyCode::Char('z'))), KeyOutcome::Ignored);
         assert_eq!(prompt.key(key(KeyCode::PageUp)), KeyOutcome::Ignored);
         assert_eq!(prompt.editor.text(), "");
+    }
+
+    /// Returns a prompt that offers `names` after `/`.
+    fn offering(names: &[&str]) -> Prompt {
+        let mut prompt = Prompt::default();
+        let runnable = names.iter().map(|name| Suggestion {
+            name: (*name).to_owned(),
+            description: String::new(),
+        });
+        prompt.offer(runnable.collect());
+        prompt
+    }
+
+    #[test]
+    fn enter_writes_out_the_selected_name_and_a_second_enter_runs_it() {
+        let mut prompt = offering(&["new", "new-main"]);
+        type_into(&mut prompt, "/nm");
+        press(&mut prompt, &[key(KeyCode::Enter)]);
+        assert_eq!(prompt.editor.text(), "/new-main");
+        assert_eq!(
+            prompt.key(key(KeyCode::Enter)),
+            KeyOutcome::Act(Action::Submit("/new-main".into()))
+        );
+        assert_eq!(prompt.editor.text(), "");
+    }
+
+    #[test]
+    fn a_written_out_name_takes_more_typed_after_it() {
+        let mut prompt = offering(&["rename", "rebuild"]);
+        type_into(&mut prompt, "/re");
+        press(&mut prompt, &[key(KeyCode::Tab), key(KeyCode::Enter)]);
+        type_into(&mut prompt, " --worktree");
+        assert_eq!(
+            prompt.key(key(KeyCode::Enter)),
+            KeyOutcome::Act(Action::Submit("/rebuild --worktree".into()))
+        );
+    }
+
+    #[test]
+    fn typing_after_escape_offers_suggestions_again_from_the_top() {
+        let mut prompt = offering(&["new", "new-main"]);
+        type_into(&mut prompt, "/n");
+        press(&mut prompt, &[key(KeyCode::Down), key(KeyCode::Esc)]);
+        assert_eq!(
+            prompt.key(key(KeyCode::Enter)),
+            KeyOutcome::Act(Action::Submit("/n".into()))
+        );
+
+        type_into(&mut prompt, "/n");
+        press(&mut prompt, &[key(KeyCode::Esc)]);
+        prompt.update(&Event::Paste("e".into()));
+        press(&mut prompt, &[key(KeyCode::Enter)]);
+        assert_eq!(prompt.editor.text(), "/new");
+    }
+
+    #[test]
+    fn suggestions_are_drawn_above_the_prompt() {
+        let mut prompt = offering(&["vim"]);
+        type_into(&mut prompt, "/v");
+        let shown = drawn(20, 4, |frame| {
+            prompt.render_suggestions(frame, frame.area());
+        });
+        assert_snapshot!(shown.backend());
     }
 
     #[test]

@@ -7,6 +7,7 @@ mod asked;
 mod hint;
 mod inbox;
 mod reports;
+mod suggestions;
 #[cfg(test)]
 mod test_support;
 mod theme;

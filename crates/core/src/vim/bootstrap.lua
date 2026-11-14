@@ -146,6 +146,28 @@ local function match_the_drawn_prompt()
   vim.wo.showbreak = ""
 end
 
+-- Replaces the whole buffer, as when a suggestion completes what the person typed, and puts the
+-- cursor where `cursor` says. The text is treated like the draft at startup, so undo keeps the
+-- earlier text rather than the replacement.
+function _G.sstack_replace(text, cursor)
+  local lines = vim.split(text, "\n", { plain = true })
+  local undolevels = vim.o.undolevels
+  vim.o.undolevels = -1
+  api.nvim_buf_set_lines(0, 0, -1, true, lines)
+  vim.o.undolevels = undolevels
+  vim.bo.modified = false
+  local starts = line_starts(lines)
+  local row = #lines
+  while starts[row] > cursor do
+    row = row - 1
+  end
+  local column = cursor - starts[row]
+  api.nvim_win_set_cursor(0, { row, column })
+  -- Sent as input for the same reason as in load_draft: a mode change from here only takes effect
+  -- after the next key.
+  api.nvim_input(column >= #lines[row] and "<Cmd>startinsert!<CR>" or "<Cmd>startinsert<CR>")
+end
+
 function _G.sstack_submit()
   local lines = api.nvim_buf_get_lines(0, 0, -1, true)
   vim.rpcnotify(channel, "sstack_submitted", table.concat(lines, "\n"))
