@@ -319,6 +319,9 @@ pub enum Message {
     OpenLink(String),
     /// The person asked to put this text from the transcript on the clipboard.
     Copy(String),
+    /// The person clicked a tool call's header in the transcript, to show its whole input or
+    /// hide it again. The number is the call's place in the transcript.
+    ToggleTool(usize),
     /// The person picked a row of one of the model's open Questions.
     Choose {
         /// The position of the Question in its set.
@@ -557,6 +560,7 @@ impl Window {
             Message::Answer(answer) => self.on_screen_do(|view| view.answer(answer)),
             Message::OpenLink(uri) => self.open_link(&uri),
             Message::Copy(words) => clipboard::write(words),
+            Message::ToggleTool(index) => self.on_screen_do(|view| view.toggle_tool(index)),
             message @ (Message::Choose { .. }
             | Message::Write { .. }
             | Message::SendAnswers
@@ -979,6 +983,7 @@ impl Window {
             answer: Message::Answer,
             open: Message::OpenLink,
             copy: Message::Copy,
+            toggle_tool: Message::ToggleTool,
             questions: Controls {
                 choose: |question, row| Message::Choose { question, row },
                 write: |question, words| Message::Write { question, words },

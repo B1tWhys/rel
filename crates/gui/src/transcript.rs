@@ -11,9 +11,11 @@ mod reply;
 
 use std::collections::HashMap;
 
+use iced::alignment::Vertical;
 use iced::widget::{Space, Text, button, column, container, hover, row, text};
 use iced::{Element, Fill, Font};
 use lucide_icons::Icon;
+use serde_json::Value;
 use sstack::protocol::{
     AgentEvent, ApprovalRequest, Question, Replayed, SessionReport, ToolCallSummary, TurnEnd,
 };
@@ -34,6 +36,18 @@ const TEXT_SIZE: f32 = 16.0;
 /// The size of text that matters less than the answers around it, such as what the model thought,
 /// in logical pixels.
 const ASIDE_SIZE: f32 = 14.0;
+
+/// The size of a tool call's words, in logical pixels, small enough that a call reads as a note
+/// beside the conversation rather than as another answer.
+const TOOL_TEXT_SIZE: f32 = 14.0;
+
+/// The most characters of one value shown in a collapsed tool call, so that its abridged form
+/// stays on one line.
+const ABRIDGED_CHARS: usize = 80;
+
+/// The most fields of a tool call's JSON object shown in a collapsed tool call. The rest are
+/// counted, not listed.
+const ABRIDGED_FIELDS: usize = 3;
 
 /// The size of the copy button's icon, in logical pixels, small enough that the button fits
 /// beside a single line of text.
@@ -66,6 +80,9 @@ pub struct Handlers<Message> {
     /// Sent when the person presses the copy button beside a part of the transcript, with the
     /// text to put on the clipboard.
     pub copy: fn(String) -> Message,
+    /// Sent when the person clicks a tool call's header, with the call's place in the transcript,
+    /// to show its whole input or hide it again.
+    pub toggle_tool: fn(usize) -> Message,
     /// Sent by the controls of the model's open Questions.
     pub questions: Controls<Message>,
 }
@@ -85,6 +102,9 @@ pub enum Block {
         call: ToolCallSummary,
         /// Whether the call failed. A call still running has not failed.
         failed: bool,
+        /// Whether the person expanded the call to see its whole input. Calls start collapsed,
+        /// since the input is detail that gets in the way of the conversation.
+        expanded: bool,
         /// The question whether the call's command may run, if the person was asked.
         approval: Option<Approval>,
     },
@@ -226,11 +246,18 @@ impl Transcript {
         let drawn = self.blocks.iter().enumerate().map(|(index, block)| {
             let drawn = match block {
                 Block::Reply(reply) if self.interim(index) => reply.aside(handlers.open),
-                _ => block.view(handlers),
+                _ => block.view(handlers, index),
             };
             copyable(drawn, block.copied(), handlers.copy)
         });
         column(drawn).spacing(SPACING).into()
+    }
+
+    /// Expands or collapses the tool call at `index`.
+    pub fn toggle_tool(&mut self, index: usize) {
+        if let Some(Block::Tool { expanded, .. }) = self.blocks.get_mut(index) {
+            *expanded = !*expanded;
+        }
     }
 
     /// Returns whether the reply at `index` was said on the way to an answer rather than being
@@ -290,11 +317,12 @@ impl Transcript {
         }
     }
 
-    /// Shows a tool call, which has not failed yet.
+    /// Shows a tool call, which has not failed yet and starts collapsed to its abridged form.
     fn tool(&mut self, call: ToolCallSummary) {
         self.blocks.push(Block::Tool {
             call,
             failed: false,
+            expanded: false,
             approval: None,
         });
     }
@@ -450,6 +478,7 @@ impl Block {
     fn view<'a, Message: Clone + 'a>(
         &'a self,
         handlers: &Handlers<Message>,
+        index: usize,
     ) -> Element<'a, Message> {
         match self {
             Self::Prompt(prompt) => container(text(prompt))
@@ -462,11 +491,15 @@ impl Block {
             Self::Tool {
                 call,
                 failed,
+                expanded,
                 approval,
-            } => {
-                let line = tool_summary(call, *failed, approval.as_ref());
-                tool_view(line, approval.as_ref(), handlers.answer)
+            } => ToolCall {
+                call,
+                failed: *failed,
+                approval: approval.as_ref(),
+                expanded: *expanded,
             }
+            .view(handlers, index),
             Self::Questions(asked) => asked.view(&handlers.questions),
             Self::Notice(words) => text(format!("Note: {words}")).into(),
         }
@@ -557,27 +590,172 @@ fn aside<'a, Message: 'a>(words: impl text::IntoFragment<'a>) -> Element<'a, Mes
     text(words).size(ASIDE_SIZE).style(theme::muted).into()
 }
 
-/// Draws a tool call as its summary `line`, wrapped to fit, with the question about it in full
-/// below while it is open. Pressing an answer button sends what `answer` makes of the choice.
-fn tool_view<'a, Message: Clone + 'a>(
-    line: String,
+/// One tool call, as the transcript draws it: the tool, whether it failed, whether its whole
+/// input is shown, and any question about its command.
+#[derive(Clone, Copy)]
+struct ToolCall<'a> {
+    /// Which tool, with what input.
+    call: &'a ToolCallSummary,
+    /// Whether the call failed.
+    failed: bool,
+    /// Whether the person expanded the call to see its whole input.
+    expanded: bool,
+    /// The question whether the call's command may run, if the person was asked.
     approval: Option<&'a Approval>,
-    answer: fn(CommandAnswer) -> Message,
-) -> Element<'a, Message> {
-    let line = text(line);
-    match approval {
-        Some(open) if open.decision == Decision::Open => {
-            column![line, open.view(answer)].spacing(SPACING).into()
+}
+
+impl<'a> ToolCall<'a> {
+    /// Draws the call in its own box: a header that shows it abridged, and below the header its
+    /// whole input, pretty printed, once the person expanded it. An open question about the call
+    /// shows below the header in full, since the person must answer it. Pressing the header sends
+    /// what `handlers.toggle_tool` makes of the call's place, and pressing an answer button sends
+    /// what `handlers.answer` makes of the choice.
+    fn view<Message: Clone + 'a>(
+        self,
+        handlers: &Handlers<Message>,
+        index: usize,
+    ) -> Element<'a, Message> {
+        let header = tool_header(self, handlers, index);
+        let mut drawn = column![header].spacing(SPACING);
+        if self.expanded {
+            drawn = drawn.push(pretty_input(&self.call.input));
         }
-        _ => line.into(),
+        if let Some(open) = self
+            .approval
+            .filter(|approval| approval.decision == Decision::Open)
+        {
+            drawn = drawn.push(open.view(handlers.answer));
+        }
+        container(drawn)
+            .padding(SPACING)
+            .width(Fill)
+            .style(theme::tool)
+            .into()
     }
 }
 
-/// Returns the summary of a tool call, with its whole input, marking how any question about it
-/// was answered and whether it failed.
-fn tool_summary(call: &ToolCallSummary, failed: bool, approval: Option<&Approval>) -> String {
-    let marks = marks(failed, approval.map(|approval| approval.decision));
-    format!("Tool: {} {}{marks}", call.name, call.input)
+/// Draws the header of a tool call, which is one clickable line that shows the call abridged. The
+/// chevron points right while the call is collapsed and down while it is expanded.
+fn tool_header<'a, Message: Clone + 'a>(
+    tool: ToolCall<'a>,
+    handlers: &Handlers<Message>,
+    index: usize,
+) -> Element<'a, Message> {
+    let chevron = Text::from(if tool.expanded {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    })
+    .size(TOOL_TEXT_SIZE);
+    let name = text(tool.call.name.clone())
+        .font(Font::MONOSPACE)
+        .size(TOOL_TEXT_SIZE);
+    let mut words = row![chevron, name]
+        .spacing(SPACING / 2.0)
+        .align_y(Vertical::Center);
+    let summary = abridged(tool.call);
+    if !summary.is_empty() {
+        words = words.push(
+            text(summary)
+                .font(Font::MONOSPACE)
+                .size(TOOL_TEXT_SIZE)
+                .style(theme::muted),
+        );
+    }
+    let decision = tool.approval.map(|approval| approval.decision);
+    let mark = marks(tool.failed, decision);
+    if !mark.is_empty() {
+        let mark = mark.trim().to_owned();
+        words = words.push(
+            text(mark)
+                .font(Font::MONOSPACE)
+                .size(TOOL_TEXT_SIZE)
+                .style(theme::muted),
+        );
+    }
+    button(words)
+        .on_press((handlers.toggle_tool)(index))
+        .padding(0)
+        .width(Fill)
+        .style(button::text)
+        .into()
+}
+
+/// Draws `input` as pretty printed JSON when it parses, or as it came when it does not, in the
+/// tool call's own monospace.
+fn pretty_input<'a, Message: 'a>(input: &str) -> Element<'a, Message> {
+    text(pretty(input))
+        .font(Font::MONOSPACE)
+        .size(TOOL_TEXT_SIZE)
+        .into()
+}
+
+/// Returns `input` pretty printed when it is JSON, or `input` unchanged when it is not.
+fn pretty(input: &str) -> String {
+    serde_json::from_str::<Value>(input)
+        .ok()
+        .and_then(|value| serde_json::to_string_pretty(&value).ok())
+        .unwrap_or_else(|| input.to_owned())
+}
+
+/// Returns the abridged form of a tool call's input: a few of its JSON fields with their values
+/// cut short, or the input's first line when it is not a JSON object. An empty input abridges to
+/// nothing.
+fn abridged(call: &ToolCallSummary) -> String {
+    let Ok(value) = serde_json::from_str::<Value>(&call.input) else {
+        return preview_text(&call.input);
+    };
+    match value {
+        Value::Object(fields) if fields.is_empty() => String::new(),
+        Value::Object(fields) => {
+            let mut shown = fields
+                .iter()
+                .take(ABRIDGED_FIELDS)
+                .map(|(key, value)| format!("{key}: {}", value_preview(value)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            if fields.len() > ABRIDGED_FIELDS {
+                shown.push_str(", ...");
+            }
+            shown
+        }
+        Value::String(words) => preview_text(&words),
+        Value::Null => String::new(),
+        other => preview_text(&other.to_string()),
+    }
+}
+
+/// Returns the abridged form of one JSON value in a tool call's input, with long strings cut to
+/// their first line and whole objects and arrays counted rather than listed.
+fn value_preview(value: &Value) -> String {
+    match value {
+        Value::String(words) => preview_text(words),
+        Value::Null => "null".to_owned(),
+        Value::Bool(_) | Value::Number(_) => value.to_string(),
+        Value::Array(items) => format!("[{}]", counted(items.len(), "item")),
+        Value::Object(fields) => format!("{{{}}}", counted(fields.len(), "field")),
+    }
+}
+
+/// Returns `count` followed by `word`, singular for one and plural otherwise.
+fn counted(count: usize, word: &str) -> String {
+    if count == 1 {
+        format!("1 {word}")
+    } else {
+        format!("{count} {word}s")
+    }
+}
+
+/// Returns the first line of `words`, cut to [`ABRIDGED_CHARS`] characters and marked with
+/// `...` when more was left out.
+fn preview_text(words: &str) -> String {
+    let mut lines = words.lines();
+    let first = lines.next().unwrap_or("").trim();
+    let mut shown: String = first.chars().take(ABRIDGED_CHARS).collect();
+    if first.chars().count() > ABRIDGED_CHARS || lines.next().is_some() {
+        shown.push_str("...");
+    }
+    shown
 }
 
 /// Returns what goes after a tool call's summary to say how any question about it was answered
@@ -684,6 +862,7 @@ mod tests {
                 input: r#"{"command":"ls"}"#.into(),
             },
             failed: true,
+            expanded: false,
             approval: None,
         };
         let blocks = [
@@ -706,5 +885,72 @@ mod tests {
             None,
         ];
         assert_eq!(copied, expected);
+    }
+
+    #[test]
+    fn a_tool_call_is_abridged_to_its_first_fields() {
+        let call = ToolCallSummary {
+            name: "read".into(),
+            input: r#"{"path":"a.rs","offset":10,"limit":20,"extra":true}"#.into(),
+        };
+
+        let shown = abridged(&call);
+
+        assert_eq!(shown, "path: a.rs, offset: 10, limit: 20, ...");
+    }
+
+    #[test]
+    fn a_tool_call_with_an_empty_object_is_abridged_to_nothing() {
+        let call = ToolCallSummary {
+            name: "session_info".into(),
+            input: "{}".into(),
+        };
+
+        assert_eq!(abridged(&call), "");
+    }
+
+    #[test]
+    fn a_long_tool_value_is_cut_to_its_first_line() {
+        let call = ToolCallSummary {
+            name: "bash".into(),
+            input: r#"{"command":"cat <<EOF\none\ntwo\nEOF"}"#.into(),
+        };
+
+        assert_eq!(abridged(&call), "command: cat <<EOF...");
+    }
+
+    #[test]
+    fn tool_input_is_pretty_printed_when_it_is_json_and_left_alone_when_it_is_not() {
+        let call = ToolCallSummary {
+            name: "read".into(),
+            input: r#"{"path":"a.rs"}"#.into(),
+        };
+
+        assert_eq!(pretty(&call.input), "{\n  \"path\": \"a.rs\"\n}");
+        assert_eq!(pretty("not json"), "not json");
+    }
+
+    #[test]
+    fn toggling_a_tool_call_changes_its_expanded_state() {
+        let mut transcript = Transcript::default();
+        transcript.tool(ToolCallSummary {
+            name: "read".into(),
+            input: "{}".into(),
+        });
+
+        transcript.toggle_tool(0);
+        assert!(matches!(
+            transcript.blocks(),
+            [Block::Tool { expanded: true, .. }]
+        ));
+
+        transcript.toggle_tool(0);
+        assert!(matches!(
+            transcript.blocks(),
+            [Block::Tool {
+                expanded: false,
+                ..
+            }]
+        ));
     }
 }

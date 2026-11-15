@@ -98,6 +98,17 @@ pub fn menu(theme: &Theme) -> container::Style {
     )
 }
 
+/// Returns the style of a tool call in the transcript: a box with an edge in the main color, so
+/// that tool use stands apart from the model's prose around it.
+pub fn tool(_: &Theme) -> container::Style {
+    container::Style::default().border(
+        Border::default()
+            .rounded(CORNER_RADIUS)
+            .width(1)
+            .color(PRIMARY),
+    )
+}
+
 /// How thick the edge around the row under a Sessions List's cursor is, in logical pixels.
 const CURSOR_EDGE: f32 = 2.0;
 

@@ -457,6 +457,11 @@ impl TrackedSession {
         self.following = true;
     }
 
+    /// Expands or collapses the tool call at `index` in the transcript.
+    pub fn toggle_tool(&mut self, index: usize) {
+        self.transcript.toggle_tool(index);
+    }
+
     /// Notes whether the person scrolled the transcript to its newest output.
     pub fn scrolled(&mut self, at_end: bool) {
         self.following = at_end;

@@ -682,6 +682,7 @@ fn tool(name: &str, input: &str, failed: bool) -> Block {
     Block::Tool {
         call: call(name, input),
         failed,
+        expanded: false,
         approval: None,
     }
 }
@@ -897,14 +898,56 @@ async fn the_window_labels_reasoning_tool_calls_and_notices() {
 
     let mut ui = simulator(window.view());
 
+    let summary = format!("command: {}...", "x".repeat(80));
     let shown = [
         "Thinking: hmm".to_owned(),
-        format!("Tool: bash {long} (failed)"),
+        summary,
+        "(failed)".to_owned(),
         "Note: the context window is 8 of 10 tokens full, so start a new Session soon".to_owned(),
     ];
-    for shown in shown {
+    for shown in &shown {
         assert!(ui.find(shown.as_str()).is_ok(), "{shown} should be shown");
     }
+    assert!(
+        ui.find(long.as_str()).is_err(),
+        "the raw JSON should stay collapsed"
+    );
+}
+
+#[tokio::test]
+async fn clicking_a_tool_call_shows_its_pretty_printed_input() {
+    let (_dir, mut window) = window(vec![]);
+    let input = r#"{"path":"a.rs","offset":2}"#;
+    let _ = happened(&mut window, [AgentEvent::ToolStarted(call("read", input))]);
+    let pretty = "{\n  \"path\": \"a.rs\",\n  \"offset\": 2\n}";
+
+    assert!(simulator(window.view()).find(pretty).is_err());
+
+    interact(&mut window, |ui| {
+        let _ = ui.click("read").unwrap();
+    });
+
+    assert!(matches!(
+        blocks(&window),
+        [Block::Tool { expanded: true, .. }]
+    ));
+    assert!(
+        simulator(window.view()).find(pretty).is_ok(),
+        "{pretty} should be shown"
+    );
+
+    interact(&mut window, |ui| {
+        let _ = ui.click("read").unwrap();
+    });
+
+    assert!(matches!(
+        blocks(&window),
+        [Block::Tool {
+            expanded: false,
+            ..
+        }]
+    ));
+    assert!(simulator(window.view()).find(pretty).is_err());
 }
 
 #[tokio::test]
@@ -942,6 +985,7 @@ fn asked_bash(command: &str, decision: Decision, failed: bool) -> Block {
     Block::Tool {
         call: call("bash", &input),
         failed,
+        expanded: false,
         approval: Some(Approval {
             command: command.into(),
             note: Some(HOST_NOTE.into()),
@@ -1045,11 +1089,9 @@ async fn an_answered_question_shrinks_to_its_tool_line_but_is_kept_whole() {
     let allowed = asked_bash(command, Decision::Allowed, false);
     assert!(blocks(&window).contains(&allowed));
     let mut ui = simulator(window.view());
-    let line = r#"Tool: bash {"command":"cat <<EOF > ran\none\ntwo\nEOF"} (allowed)"#;
-    assert!(
-        ui.find(line).is_ok(),
-        "the call should show on its tool line"
-    );
+    for shown in ["bash", "command: cat <<EOF > ran...", "(allowed)"] {
+        assert!(ui.find(shown).is_ok(), "{shown} should be shown");
+    }
     for gone in [command, HOST_NOTE, "Allow", "Deny"] {
         assert!(ui.find(gone).is_err(), "{gone} should no longer be shown");
     }
@@ -1115,8 +1157,10 @@ async fn a_denied_call_says_so_on_its_line() {
     let _ = window.update(Message::Answer(CommandAnswer::Deny));
     let _ = until_turn_ends_on(&mut window, &mut reports).await;
 
-    let line = r#"Tool: bash {"command":"touch ran"} (denied, failed)"#;
-    assert!(simulator(window.view()).find(line).is_ok());
+    let mut ui = simulator(window.view());
+    for shown in ["bash", "command: touch ran", "(denied, failed)"] {
+        assert!(ui.find(shown).is_ok(), "{shown} should be shown");
+    }
 }
 
 #[tokio::test]
