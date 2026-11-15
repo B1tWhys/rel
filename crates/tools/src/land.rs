@@ -1,3 +1,4 @@
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::sync::Arc;
@@ -12,7 +13,7 @@ use super::project::Project;
 use sstack::connection::ToolSpec;
 use sstack::protocol::{Answer, Choice, Question, ReportSender, Response, SessionReport, Verdict};
 use sstack::tools::{Approver, Asker, CommandRequest, Tool, ToolError};
-use sstack::workspace::REPOSITORY_ENV;
+use sstack::workspace::{self, REPOSITORY_ENV};
 
 /// How many times to try before giving up on a main branch that keeps moving.
 const ATTEMPTS: usize = 3;
@@ -20,8 +21,13 @@ const ATTEMPTS: usize = 3;
 const HOOK_TIMEOUT: Duration = Duration::from_mins(30);
 /// The most check output to return to the model.
 const MAX_OUTPUT_CHARS: usize = 8_000;
-/// Serializes landings across every Session, so two cannot rebase and fast-forward over each other.
+/// Serializes landings across every Session in this process, so two cannot rebase and
+/// fast-forward over each other, and queues waiting Sessions in order. The flock on [`LOCK_FILE`]
+/// extends the same guarantee to Sessions in other Running Harnesses on the project.
 static LAND_LOCK: Mutex<()> = Mutex::const_new(());
+/// The file under the project's data directory whose flock serializes landings with other
+/// Running Harnesses on the project, which [`LAND_LOCK`] cannot reach.
+const LOCK_FILE: &str = "land.lock";
 
 /// The tool that moves a worktree Session's commits onto the main branch, once the person
 /// approves.
@@ -142,6 +148,29 @@ impl Land {
         )))
     }
 
+    /// Takes the project-wide landing lock, which reaches Sessions in other Running Harnesses on
+    /// the project, and returns a guard whose drop releases it. The caller holds [`LAND_LOCK`]
+    /// first, so Sessions in this process wait on the mutex in order rather than racing for the
+    /// file. The operating system releases a dead process's flock, so a killed Harness cannot
+    /// wedge landings.
+    ///
+    /// # Errors
+    /// Fails when the lock file cannot be created or locked.
+    async fn lock_project(&self) -> Result<File, ToolError> {
+        let path = workspace::data_directory(&self.main).join(LOCK_FILE);
+        tokio::task::spawn_blocking(move || {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let file = File::create(&path)?;
+            file.lock()?;
+            Ok::<File, std::io::Error>(file)
+        })
+        .await
+        .map_err(|error| ToolError::Failed(format!("the landing lock was abandoned: {error}")))?
+        .map_err(|error| ToolError::Failed(format!("failed to take the landing lock: {error}")))
+    }
+
     /// Asks the person whether to archive the Session, if there is anyone to ask, and reports a
     /// [`SessionReport::ArchiveRequested`] when they pick the first choice.
     async fn offer_archive(&self, landed: String) -> String {
@@ -254,6 +283,7 @@ impl Tool for Land {
             Verdict::Allow => {
                 let landed = {
                     let _landing = LAND_LOCK.lock().await;
+                    let _project = self.lock_project().await?;
                     self.land_on(&target, &branch).await?
                 };
                 Ok(self.offer_archive(landed).await)
@@ -486,6 +516,40 @@ mod tests {
                 .is_err()
         );
         drop(held);
+        run.await.unwrap();
+        assert!(f.dir.path().join("a.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn landings_wait_for_one_underway_in_another_harness() {
+        let (entered, entered_rx) = oneshot::channel();
+        let release = Arc::new(Notify::new());
+        let f = fixture(Arc::new(Gated {
+            entered: tokio::sync::Mutex::new(Some(entered)),
+            release: release.clone(),
+        }));
+        commit(&f.worktree, "a.txt", "a");
+
+        // A separate open file description contends on flock even within one process, so this
+        // handle stands in for another Running Harness mid-landing.
+        let path = workspace::data_directory(f.dir.path()).join(LOCK_FILE);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let other_harness = fs::File::create(&path).unwrap();
+        other_harness.lock().unwrap();
+
+        let run = f.land.run(json!({}));
+        tokio::pin!(run);
+        tokio::select! {
+            _ = &mut run => panic!("the landing finished before the approver was asked"),
+            entered = entered_rx => entered.unwrap(),
+        }
+        release.notify_one();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(500), &mut run)
+                .await
+                .is_err()
+        );
+        drop(other_harness);
         run.await.unwrap();
         assert!(f.dir.path().join("a.txt").exists());
     }
