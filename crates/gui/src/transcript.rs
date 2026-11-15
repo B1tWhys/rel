@@ -665,7 +665,6 @@ fn tool_header<'a, Message: Clone + 'a>(
     let decision = tool.approval.map(|approval| approval.decision);
     let mark = marks(tool.failed, decision);
     if !mark.is_empty() {
-        let mark = mark.trim().to_owned();
         words = words.push(
             text(mark)
                 .font(Font::MONOSPACE)
@@ -759,7 +758,7 @@ fn preview_text(words: &str) -> String {
 }
 
 /// Returns what goes after a tool call's summary to say how any question about it was answered
-/// and whether it failed, such as ` (denied, failed)`, or nothing if neither needs saying.
+/// and whether it failed, such as `(denied, failed)`, or nothing if neither needs saying.
 fn marks(failed: bool, decision: Option<Decision>) -> String {
     let words: Vec<&str> = decision
         .and_then(Decision::label)
@@ -769,7 +768,7 @@ fn marks(failed: bool, decision: Option<Decision>) -> String {
     if words.is_empty() {
         String::new()
     } else {
-        format!(" ({})", words.join(", "))
+        format!("({})", words.join(", "))
     }
 }
 
