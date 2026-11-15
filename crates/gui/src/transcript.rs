@@ -100,6 +100,9 @@ pub enum Block {
     Tool {
         /// Which tool, with what input.
         call: ToolCallSummary,
+        /// The call's input in the forms the transcript draws, worked out once since the input
+        /// never changes after the call arrives and drawing happens on every pass.
+        shown: ShownInput,
         /// Whether the call failed. A call still running has not failed.
         failed: bool,
         /// Whether the person expanded the call to see its whole input. Calls start collapsed,
@@ -113,6 +116,25 @@ pub enum Block {
     /// Something the window tells the person, such as how a Turn ended or why it could not do
     /// what they asked.
     Notice(String),
+}
+
+/// A tool call's input in the two forms the transcript draws it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownInput {
+    /// The input cut to one line, for the call's header.
+    abridged: String,
+    /// The whole input, pretty printed, for the call once the person expands it.
+    pretty: String,
+}
+
+impl ShownInput {
+    /// Works out both drawn forms of `call`'s input.
+    pub fn new(call: &ToolCallSummary) -> Self {
+        Self {
+            abridged: abridged(call),
+            pretty: pretty(&call.input),
+        }
+    }
 }
 
 /// A question to the person whether a command may run, and what became of it.
@@ -320,6 +342,7 @@ impl Transcript {
     /// Shows a tool call, which has not failed yet and starts collapsed to its abridged form.
     fn tool(&mut self, call: ToolCallSummary) {
         self.blocks.push(Block::Tool {
+            shown: ShownInput::new(&call),
             call,
             failed: false,
             expanded: false,
@@ -490,11 +513,13 @@ impl Block {
             Self::Reasoning(thought) => aside(format!("Thinking: {thought}")),
             Self::Tool {
                 call,
+                shown,
                 failed,
                 expanded,
                 approval,
             } => ToolCall {
                 call,
+                shown,
                 failed: *failed,
                 approval: approval.as_ref(),
                 expanded: *expanded,
@@ -596,6 +621,8 @@ fn aside<'a, Message: 'a>(words: impl text::IntoFragment<'a>) -> Element<'a, Mes
 struct ToolCall<'a> {
     /// Which tool, with what input.
     call: &'a ToolCallSummary,
+    /// The call's input in the forms the transcript draws.
+    shown: &'a ShownInput,
     /// Whether the call failed.
     failed: bool,
     /// Whether the person expanded the call to see its whole input.
@@ -618,7 +645,11 @@ impl<'a> ToolCall<'a> {
         let header = tool_header(self, handlers, index);
         let mut drawn = column![header].spacing(SPACING);
         if self.expanded {
-            drawn = drawn.push(pretty_input(&self.call.input));
+            drawn = drawn.push(
+                text(self.shown.pretty.as_str())
+                    .font(Font::MONOSPACE)
+                    .size(TOOL_TEXT_SIZE),
+            );
         }
         if let Some(open) = self
             .approval
@@ -653,7 +684,7 @@ fn tool_header<'a, Message: Clone + 'a>(
     let mut words = row![chevron, name]
         .spacing(SPACING / 2.0)
         .align_y(Vertical::Center);
-    let summary = abridged(tool.call);
+    let summary = tool.shown.abridged.as_str();
     if !summary.is_empty() {
         words = words.push(
             text(summary)
@@ -677,15 +708,6 @@ fn tool_header<'a, Message: Clone + 'a>(
         .padding(0)
         .width(Fill)
         .style(button::text)
-        .into()
-}
-
-/// Draws `input` as pretty printed JSON when it parses, or as it came when it does not, in the
-/// tool call's own monospace.
-fn pretty_input<'a, Message: 'a>(input: &str) -> Element<'a, Message> {
-    text(pretty(input))
-        .font(Font::MONOSPACE)
-        .size(TOOL_TEXT_SIZE)
         .into()
 }
 
@@ -855,11 +877,13 @@ mod tests {
 
     #[test]
     fn copying_a_block_takes_its_text_without_its_label() {
+        let call = ToolCallSummary {
+            name: "bash".into(),
+            input: r#"{"command":"ls"}"#.into(),
+        };
         let tool = Block::Tool {
-            call: ToolCallSummary {
-                name: "bash".into(),
-                input: r#"{"command":"ls"}"#.into(),
-            },
+            shown: ShownInput::new(&call),
+            call,
             failed: true,
             expanded: false,
             approval: None,

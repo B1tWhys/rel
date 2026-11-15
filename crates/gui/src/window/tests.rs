@@ -17,7 +17,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::asked::Asking;
 use crate::test_support::{ask_call, bash_call, path_of, readied, reply, typed, worktree_of};
-use crate::transcript::{Approval, Block, CommandAnswer, Decision};
+use crate::transcript::{Approval, Block, CommandAnswer, Decision, ShownInput};
 
 /// The id of the prompt in the Session View a window opens with, which is its second Content
 /// Panel, after the Sessions List.
@@ -679,8 +679,10 @@ fn call(name: &str, input: &str) -> ToolCallSummary {
 /// Returns a call of the tool `name` with the JSON text `input` as it appears in the transcript,
 /// when the person was not asked about it.
 fn tool(name: &str, input: &str, failed: bool) -> Block {
+    let call = call(name, input);
     Block::Tool {
-        call: call(name, input),
+        shown: ShownInput::new(&call),
+        call,
         failed,
         expanded: false,
         approval: None,
@@ -982,8 +984,10 @@ const HOST_NOTE: &str =
 /// about it reached `decision`, and whether the call `failed`.
 fn asked_bash(command: &str, decision: Decision, failed: bool) -> Block {
     let input = serde_json::to_string(&json!({ "command": command })).unwrap();
+    let call = call("bash", &input);
     Block::Tool {
-        call: call("bash", &input),
+        shown: ShownInput::new(&call),
+        call,
         failed,
         expanded: false,
         approval: Some(Approval {
