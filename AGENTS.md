@@ -16,6 +16,8 @@ Tests that need a real nvim sit behind the `nvim-tests` feature, on by default. 
 
 Tests that need a real Podman sit behind the `podman-tests` feature, off by default. The hooks run with `--all-features`, so committing needs Podman running, and the first run builds the Sandbox image.
 
+The hooks run in two tiers. Every commit runs the fast checks: formatting, clippy, rustdoc and the test suite. Coverage, CRAP scores and mutation testing run once per change entering `main`: the `land` tool runs them on the rebased result, and a commit made directly on `main` runs them too. A commit on a Session branch can therefore pass and still fail to land; the landing's error says which check refused it.
+
 TUI tests check what is drawn with insta snapshots, kept in a `snapshots` directory beside each module. To write or update them, run `INSTA_FORCE_PASS=1 cargo nextest run --workspace`, then `cargo insta review`. Without `INSTA_FORCE_PASS`, a test stops at its first changed snapshot and leaves the rest unwritten.
 
 ## Rules

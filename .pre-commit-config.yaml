@@ -1,6 +1,12 @@
-default_install_hook_types: [pre-commit, commit-msg]
+default_install_hook_types: [pre-commit, commit-msg, pre-merge-commit]
 default_stages: [pre-commit]
 fail_fast: true
+
+# The hooks run in two tiers. The pre-commit stage holds the fast checks, which run on every
+# commit. The pre-merge-commit stage holds the slow checks, which run once per change entering
+# main: git never fires that stage here because landings fast-forward, so the land tool runs it
+# on the rebased result. A commit made directly on main never goes through the land tool, so
+# each slow check has a twin at the pre-commit stage that acts only on main.
 
 repos:
   - repo: https://github.com/B1tWhys/no-emoji.git
@@ -44,9 +50,21 @@ repos:
         pass_filenames: false
         always_run: true
 
-      # Writes the coverage report the crap hook reads. Runs through nextest so that a hanging test
-      # is stopped, which nextest cannot do for doctests, so they run separately.
+      # Runs through nextest so that a hanging test is stopped, which nextest cannot do for
+      # doctests, so they run under plain cargo.
       - id: tests
+        name: tests
+        entry: >-
+          sh -c 'cargo nextest run --workspace --all-features --locked
+          && cargo test --doc --workspace --all-features --locked'
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      # Writes the coverage report the crap hook reads. Runs the whole suite again under
+      # llvm-cov because coverage needs instrumented binaries, which the tests hook does not
+      # build.
+      - id: coverage
         name: tests with coverage
         entry: >-
           sh -c 'cargo llvm-cov clean --workspace
@@ -56,6 +74,7 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+        stages: [pre-merge-commit]
 
       - id: crap
         name: CRAP score
@@ -63,16 +82,57 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+        stages: [pre-merge-commit]
 
-      # Mutation-tests the staged changes: cargo-mutants breaks each changed function in turn
-      # and expects some test to fail, which catches tests that cover code without constraining
-      # it. Only mutants touching the staged diff run. The baseline run is skipped because the
-      # tests hook has just proven the unmutated tree green, which is why this hook comes after
-      # it. Reports land under target, which git ignores.
+      # Mutation-tests the landing: cargo-mutants breaks each changed function in turn and
+      # expects some test to fail, which catches tests that cover code without constraining it.
+      # Only mutants touching the diff against main run; cargo-mutants exits cleanly when that
+      # diff changes no Rust. The baseline run is skipped because the tests hook has just proven
+      # the tree green. Reports land under target, which git ignores.
       - id: mutants
-        name: mutation-test staged changes
+        name: mutation-test the landing
         entry: >-
           sh -c 'diff=$(mktemp)
+          && git diff main...HEAD > "$diff"
+          && cargo mutants --in-diff "$diff" --test-tool=nextest --baseline=skip
+          --timeout=120 --build-timeout=900 --output target;
+          status=$?; rm -f "$diff"; exit $status'
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-merge-commit]
+
+      # The three hooks below are the slow checks again, for commits made directly on main. Each
+      # one skips itself on every other branch, where the land tool runs the originals instead.
+      - id: coverage-on-main
+        name: tests with coverage (committing to main)
+        entry: >-
+          sh -c '[ "$(git symbolic-ref --short -q HEAD)" = main ] || exit 0;
+          cargo llvm-cov clean --workspace
+          && cargo llvm-cov --no-report nextest --workspace --all-features --locked
+          && cargo llvm-cov --no-report --doc --workspace --all-features --locked
+          && cargo llvm-cov report --doctests --json --output-path target/coverage.json'
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: crap-on-main
+        name: CRAP score (committing to main)
+        entry: >-
+          sh -c '[ "$(git symbolic-ref --short -q HEAD)" = main ] || exit 0;
+          exec cargo crap4rust --coverage target/coverage.json --threshold 6 --warn-threshold 6
+          --project-threshold 0 --strict'
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      # Unlike the landing hook, this one reads the staged diff, because on main the diff
+      # against main is empty.
+      - id: mutants-on-main
+        name: mutation-test staged changes (committing to main)
+        entry: >-
+          sh -c '[ "$(git symbolic-ref --short -q HEAD)" = main ] || exit 0;
+          diff=$(mktemp)
           && git diff --cached > "$diff"
           && cargo mutants --in-diff "$diff" --test-tool=nextest --baseline=skip
           --timeout=120 --build-timeout=900 --output target;

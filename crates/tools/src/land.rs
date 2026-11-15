@@ -32,8 +32,9 @@ const LOCK_FILE: &str = "land.lock";
 /// The tool that moves a worktree Session's commits onto the main branch, once the person
 /// approves.
 ///
-/// Rebasing and fast-forwarding skip pre-commit hooks, so the checks run again on the rebased
-/// result. Otherwise two changes that each pass could land as one that does not.
+/// Rebasing and fast-forwarding fire no git hooks, so the checks run again on the rebased
+/// result. Otherwise two changes that each pass could land as one that does not. The landing
+/// also runs the pre-merge-commit hooks, which hold the checks too slow for every commit.
 ///
 /// After a successful landing, the tool asks the person whether to archive the Session, and
 /// reports a [`SessionReport::ArchiveRequested`] if they say so.
@@ -101,10 +102,18 @@ impl Land {
         )))
     }
 
-    /// Runs the project's pre-commit checks on the worktree.
+    /// Runs the project's checks on the worktree: first the per-commit checks, then the slower
+    /// ones that run once per landing rather than on every commit.
     async fn check(&self) -> Result<(), ToolError> {
+        self.run_hook("pre-commit").await?;
+        self.run_hook("pre-merge-commit").await
+    }
+
+    /// Runs one of the project's git hooks on the worktree. A missing hook passes, so a checkout
+    /// without the hooks installed can still land.
+    async fn run_hook(&self, hook: &str) -> Result<(), ToolError> {
         let mut command = git_command(self.worktree.root());
-        command.args(["hook", "run", "--ignore-missing", "pre-commit"]);
+        command.args(["hook", "run", "--ignore-missing", hook]);
         for name in &self.secret_env {
             command.env_remove(name);
         }
@@ -408,8 +417,10 @@ mod tests {
         );
     }
 
-    fn hook(root: &Path, script: &str) {
-        let path = root.join(".git/hooks/pre-commit");
+    /// Installs a git hook called `name` in `root` that runs `script`, which worktrees of `root`
+    /// share.
+    fn hook(root: &Path, name: &str, script: &str) {
+        let path = root.join(".git/hooks").join(name);
         fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
@@ -590,7 +601,7 @@ mod tests {
     async fn failing_checks_stop_the_landing_and_are_reported() {
         let f = fixture(Arc::new(AllowAll));
         commit(&f.worktree, "a.txt", "a");
-        hook(f.dir.path(), "echo clippy is unhappy\nexit 1");
+        hook(f.dir.path(), "pre-commit", "echo clippy is unhappy\nexit 1");
 
         let ToolError::Failed(said) = f.land.run(json!({})).await.unwrap_err() else {
             panic!("the landing should fail");
@@ -605,11 +616,30 @@ mod tests {
         let f = fixture(Arc::new(AllowAll));
         commit(&f.worktree, "a.txt", "a");
         commit(f.dir.path(), "b.txt", "b");
-        hook(f.dir.path(), "test -f a.txt && test -f b.txt");
+        hook(f.dir.path(), "pre-commit", "test -f a.txt && test -f b.txt");
 
         f.land.run(json!({})).await.unwrap();
 
         assert!(f.dir.path().join("a.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn failing_land_tier_checks_stop_the_landing_and_are_reported() {
+        let f = fixture(Arc::new(AllowAll));
+        commit(&f.worktree, "a.txt", "a");
+        hook(f.dir.path(), "pre-commit", "exit 0");
+        hook(
+            f.dir.path(),
+            "pre-merge-commit",
+            "echo a mutant survived\nexit 1",
+        );
+
+        let ToolError::Failed(said) = f.land.run(json!({})).await.unwrap_err() else {
+            panic!("the landing should fail");
+        };
+
+        assert!(said.contains("a mutant survived"), "{said}");
+        assert!(!f.dir.path().join("a.txt").exists());
     }
 
     #[tokio::test]
@@ -635,6 +665,7 @@ mod tests {
         let main = f.dir.path().display();
         hook(
             f.dir.path(),
+            "pre-commit",
             &format!(
                 "if [ ! -f {main}/moved ]; then touch {main}/moved; \
                  unset GIT_DIR GIT_INDEX_FILE; \
@@ -656,6 +687,7 @@ mod tests {
         let main = f.dir.path().display();
         hook(
             f.dir.path(),
+            "pre-commit",
             &format!(
                 "unset GIT_DIR GIT_INDEX_FILE; \
                  git -C {main} commit -q --allow-empty --no-verify -m moved"
