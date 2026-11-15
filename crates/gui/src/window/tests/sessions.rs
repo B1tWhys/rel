@@ -592,7 +592,7 @@ async fn copying_the_worktree_path_puts_it_on_the_clipboard_and_closes_the_menu(
     click(&mut window, "Session");
 
     let mut ui = simulator(window.view());
-    let _ = ui.click("Copy Worktree Path").unwrap();
+    let _ = ui.click("Copy worktree path").unwrap();
     let messages: Vec<_> = ui.into_messages().collect();
     let copied: Vec<_> = said(messages.clone())
         .into_iter()
@@ -616,7 +616,7 @@ async fn copying_the_worktree_path_does_nothing_without_a_worktree() {
     click(&mut window, "Session");
 
     let mut ui = simulator(window.view());
-    let _ = ui.click("Copy Worktree Path").unwrap();
+    let _ = ui.click("Copy worktree path").unwrap();
     let messages = said(ui.into_messages());
 
     assert!(

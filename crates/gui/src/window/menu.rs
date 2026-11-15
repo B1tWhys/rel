@@ -277,7 +277,7 @@ fn session_menu<'a>(offer: &Offer<'_>, renaming: Option<&'a String>) -> Element<
         item("New in main checkout", Some(Message::NewMainSession)),
         item("New scratch", Some(Message::NewScratchSession)),
         rename,
-        item("Copy Worktree Path", copy_worktree_path),
+        item("Copy worktree path", copy_worktree_path),
         item("Archive", archive),
     ];
     panel(items)
@@ -430,7 +430,7 @@ mod tests {
         };
         let mut ui = iced_test::simulator(dropdown(&Menu::Session, &offer));
 
-        let _ = ui.click("Copy Worktree Path").unwrap();
+        let _ = ui.click("Copy worktree path").unwrap();
 
         let messages: Vec<_> = ui.into_messages().collect();
         assert!(
@@ -451,7 +451,7 @@ mod tests {
         };
         let mut ui = iced_test::simulator(dropdown(&Menu::Session, &offer));
 
-        let _ = ui.click("Copy Worktree Path").unwrap();
+        let _ = ui.click("Copy worktree path").unwrap();
 
         assert!(ui.into_messages().next().is_none());
     }
