@@ -210,7 +210,7 @@ async fn the_sessions_list_lists_sessions_longest_wait_first() {
 }
 
 #[tokio::test]
-async fn the_sessions_list_draws_no_activity_words_and_cuts_long_names_short() {
+async fn the_sessions_list_draws_no_activity_words_and_shows_long_names_whole() {
     let dir = TempDir::new().unwrap();
     let mut ready = readied(dir.path(), vec![], &[]);
     let mut long = summary(dir.path(), "2", 30);
@@ -220,10 +220,14 @@ async fn the_sessions_list_draws_no_activity_words_and_cuts_long_names_short() {
 
     let mut ui = simulator(window.view());
 
-    assert!(ui.find("a name far too long to fit i..").is_ok());
-    for hidden in ["a name far too long to fit in the Sessions List", "idle"] {
-        assert!(ui.find(hidden).is_err(), "{hidden} should only be a hint");
-    }
+    assert!(
+        ui.find("a name far too long to fit in the Sessions List")
+            .is_ok()
+    );
+    assert!(
+        ui.find("idle").is_err(),
+        "activity words should not be drawn"
+    );
 }
 
 #[tokio::test]

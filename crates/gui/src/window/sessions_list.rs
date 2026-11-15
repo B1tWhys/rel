@@ -19,9 +19,6 @@ use crate::hint::hint;
 use crate::layout::PanelId;
 use crate::theme;
 
-/// The most characters of a Session Name that the Sessions List shows, after which it is cut short.
-const MAX_NAME_CHARS: usize = 28;
-
 /// How wide the room for a row's activity icon is, in logical pixels, which is the same for every
 /// icon so that the names line up.
 pub const ICON_WIDTH: f32 = 18.0;
@@ -201,24 +198,11 @@ fn age(age: Duration) -> String {
     }
 }
 
-/// Draws the Session Name `name` on one line. A name cut short to fit shows in full in a hint.
+/// Draws the Session Name `name` in full, letting the Sessions List clip a name too long for it.
 fn name(name: &str) -> Element<'static, Message> {
-    let whole = name.trim_end();
-    match cut_short(name) {
-        Some(shown) => hint(text(shown).wrapping(Wrapping::None), whole),
-        None => text(whole.to_owned()).wrapping(Wrapping::None).into(),
-    }
-}
-
-/// Returns the first line of `name`, cut short, if it is too long for the Sessions List or has more
-/// lines, and `None` if it fits as it is.
-fn cut_short(name: &str) -> Option<String> {
-    let line = name.lines().next().unwrap_or_default();
-    let fits = line.chars().count() <= MAX_NAME_CHARS && line.len() == name.trim_end().len();
-    (!fits).then(|| {
-        let kept: String = line.chars().take(MAX_NAME_CHARS).collect();
-        format!("{}..", kept.trim_end())
-    })
+    text(name.trim_end().to_owned())
+        .wrapping(Wrapping::None)
+        .into()
 }
 
 #[cfg(test)]
@@ -237,17 +221,6 @@ mod tests {
         for (seconds, shown) in ages {
             assert_eq!(age(Duration::from_secs(seconds)), shown);
         }
-    }
-
-    #[test]
-    fn long_or_several_line_names_are_cut_short() {
-        assert_eq!(cut_short("short"), None);
-        assert_eq!(cut_short("ends in a newline\n"), None);
-        assert_eq!(cut_short(&"a".repeat(MAX_NAME_CHARS)), None);
-        assert_eq!(cut_short("two\nlines").as_deref(), Some("two.."));
-        let long = "a".repeat(40);
-        let cut = format!("{}..", "a".repeat(MAX_NAME_CHARS));
-        assert_eq!(cut_short(&long), Some(cut));
     }
 
     #[test]
