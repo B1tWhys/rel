@@ -10,8 +10,9 @@ impl<C> Layout<C> {
     /// Beside a Content Panel, the two change places. Beside a Split Panel or Tab Panel, it goes
     /// inside that Panel. At the end of the Panel around it, it leaves that Panel and becomes a
     /// child of the Panel around that one, next to the Panel it left, so each move takes it one
-    /// level further out. At the end of the outermost Panel, it takes the whole edge of the
-    /// window. The outermost Panel itself does not move.
+    /// level further out. At the end of the outermost Panel, a new Split Panel along `direction`
+    /// goes around it, and the moving Panel lands beside it at the edge of the window. The
+    /// outermost Panel itself does not move.
     pub fn move_toward(&mut self, direction: Direction) {
         let Some(id) = self.focused else {
             return;
@@ -93,18 +94,12 @@ impl<C> Layout<C> {
     }
 
     /// Returns where the Panel `id` lands at the edge of the window in `direction`, when nothing
-    /// is beside it that way. If the outermost Panel does not place its children along
-    /// `direction`, a new Split Panel that does goes around it. The outermost Panel itself has
-    /// nowhere to land.
+    /// is beside it that way. A new Split Panel along `direction` goes around the outermost
+    /// Panel, and `id` lands at the edge of it, beside the Panel it left. The outermost Panel
+    /// itself has nowhere to land.
     fn edge(&mut self, id: PanelId, direction: Direction) -> Option<Slot> {
-        let root = self.root.as_ref().filter(|root| root.id != id)?;
-        let along = root.kind().map(Kind::axis) == Some(direction.axis());
-        let root = root.id;
-        let parent = if along {
-            root
-        } else {
-            self.wrap(root, Kind::Split(direction.axis()))?
-        };
+        let root = self.root.as_ref().filter(|root| root.id != id)?.id;
+        let parent = self.wrap(root, Kind::Split(direction.axis()))?;
         let index = if direction.forward() { usize::MAX } else { 0 };
         Some(Slot { parent, index })
     }

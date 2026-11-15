@@ -584,14 +584,22 @@ fn a_panel_with_nothing_that_way_takes_the_edge_of_the_window() {
 }
 
 #[test]
-fn a_panel_already_at_the_edge_stays() {
+fn a_panel_leaves_the_outermost_panel_to_become_its_sibling() {
     assert_eq!(
-        after("h[a* b]", |layout| layout.move_toward(Left)),
-        "h[a* b]"
+        after("h[a* b c]", |layout| layout.move_toward(Left)),
+        "h[a* h[b c]]"
     );
     assert_eq!(
-        after("h[a b*]", |layout| layout.move_toward(Right)),
-        "h[a b*]"
+        after("h[a b c*]", |layout| layout.move_toward(Right)),
+        "h[h[a b] c*]"
+    );
+    assert_eq!(
+        after("v[a* b c]", |layout| layout.move_toward(Up)),
+        "v[a* v[b c]]"
+    );
+    assert_eq!(
+        after("t[a* b c]", |layout| layout.move_toward(Left)),
+        "h[a* t[b c]]"
     );
 }
 
