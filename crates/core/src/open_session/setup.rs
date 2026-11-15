@@ -14,7 +14,7 @@ use crate::agent::{Agent, AgentConfig};
 use crate::commands::{self, Skill};
 use crate::connection::{
     self, Config, ConfigError, Connection, ConnectionError, Connections, MissingSecret, Provider,
-    ProviderError, SystemKeyring, resolve_secret, resolve_secret_without_env,
+    ProviderError, SystemKeyring, resolve_secret, resolve_secret_without_dotenv,
 };
 use crate::protocol::ReportSender;
 use crate::session::{
@@ -652,7 +652,7 @@ fn scratch_configured(
     id: &str,
 ) -> Result<Configured, SetupError> {
     SystemKeyring::connect();
-    let secret = resolve_secret_without_env(&connection.secret, &SystemKeyring)?;
+    let secret = resolve_secret_without_dotenv(&connection.secret, &SystemKeyring)?;
     let opened = connection::open_connection(connection, secret)?;
     let home = dirs::home_dir();
     let claude = commands::claude_directory(home.as_deref(), |name| std::env::var_os(name));

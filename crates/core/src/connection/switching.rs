@@ -8,7 +8,7 @@ use bon::bon;
 
 use crate::connection::{
     Config, ConfigError, Connection, Effort, MissingSecret, Provider, ProviderError, SecretStore,
-    resolve_secret, resolve_secret_without_env,
+    resolve_secret, resolve_secret_without_dotenv,
 };
 use crate::session::SessionMetadata;
 
@@ -147,7 +147,7 @@ impl Connections {
         let connection = self.config.connection(Some(name))?;
         let secret = match &self.main {
             Some(main) => resolve_secret(&connection.secret, self.keyring.as_ref(), main)?,
-            None => resolve_secret_without_env(&connection.secret, self.keyring.as_ref())?,
+            None => resolve_secret_without_dotenv(&connection.secret, self.keyring.as_ref())?,
         };
         let opened = open_connection(connection, secret)?;
         let switch = Switch {

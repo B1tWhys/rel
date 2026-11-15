@@ -8,7 +8,7 @@ mod switching;
 
 pub use config::{Config, ConfigError, Connection, ProviderKind};
 pub use credentials::{
-    MissingSecret, SecretStore, SystemKeyring, resolve_secret, resolve_secret_without_env,
+    MissingSecret, SecretStore, SystemKeyring, resolve_secret, resolve_secret_without_dotenv,
 };
 pub use provider::{
     Effort, ModelRequest, Provider, ProviderError, StreamEvent, ToolSpec, scripted,

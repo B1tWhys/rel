@@ -60,16 +60,16 @@ pub fn resolve_secret(
     keyring: &dyn SecretStore,
     directory: &Path,
 ) -> Result<String, MissingSecret> {
-    resolve_secret_without_env(name, keyring)
+    resolve_secret_without_dotenv(name, keyring)
         .or_else(|_| dotenv_value(directory, name).ok_or_else(|| MissingSecret(name.to_owned())))
 }
 
-/// Looks up `name` in `keyring`, then the environment, and never in a `.env` file. A Session
+/// Looks up `name` in `keyring`, then the environment, skipping any `.env` file. A Session
 /// with no project uses this, so it cannot pick up a project's secrets.
 ///
 /// # Errors
 /// Returns an error naming the secret if no source has it.
-pub fn resolve_secret_without_env(
+pub fn resolve_secret_without_dotenv(
     name: &str,
     keyring: &dyn SecretStore,
 ) -> Result<String, MissingSecret> {
