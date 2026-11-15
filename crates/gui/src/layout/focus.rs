@@ -10,8 +10,6 @@ pub(super) struct Crossing {
     pub(super) direction: Direction,
     /// The Split Panel or Tab Panel in which the neighbor is found.
     pub(super) parent: PanelId,
-    /// Which child of `parent` the Panel is or is inside, counting from 0.
-    pub(super) from: usize,
     /// Which child of `parent` the neighbor is, counting from 0.
     pub(super) to: usize,
 }
@@ -20,7 +18,7 @@ impl<C> Panel<C> {
     /// Returns which child comes next after child number `index` in `direction`, counting from
     /// 0. Returns nothing if the children are not placed along `direction`, or `index` is the
     /// last that way.
-    fn step(&self, index: usize, direction: Direction) -> Option<usize> {
+    pub(super) fn step(&self, index: usize, direction: Direction) -> Option<usize> {
         let along = self
             .kind()
             .is_some_and(|kind| kind.axis() == direction.axis());
@@ -86,7 +84,6 @@ impl<C> Layout<C> {
             Some(Crossing {
                 direction,
                 parent: parent.id,
-                from,
                 to,
             })
         })

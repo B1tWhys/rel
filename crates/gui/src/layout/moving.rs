@@ -8,21 +8,46 @@ impl<C> Layout<C> {
     /// Moves the focused Panel, with everything inside it, one place in `direction`.
     ///
     /// Beside a Content Panel, the two change places. Beside a Split Panel or Tab Panel, it goes
-    /// inside that Panel. At the end of the Panel around it, it leaves that Panel and lands
-    /// beside it. With nothing at all that way, it takes the whole edge of the window. The
-    /// outermost Panel does not move.
+    /// inside that Panel. At the end of the Panel around it, it leaves that Panel and becomes a
+    /// child of the Panel around that one, next to the Panel it left, so each move takes it one
+    /// level further out. At the end of the outermost Panel, it takes the whole edge of the
+    /// window. The outermost Panel itself does not move.
     pub fn move_toward(&mut self, direction: Direction) {
         let Some(id) = self.focused else {
             return;
         };
-        let slot = match self.crossing(id, direction) {
-            Some(crossing) => Some(self.across(id, &crossing)),
-            None => self.edge(id, direction),
+        let Some(slot) = self.toward(id, direction) else {
+            return;
         };
-        if let Some(slot) = slot {
-            self.relocate(id, slot);
-        }
+        self.relocate(id, slot);
         self.tidy();
+    }
+
+    /// Returns where the Panel `id` lands when it moves one place in `direction`, or nothing if
+    /// it is the outermost Panel, which has nowhere to land.
+    fn toward(&mut self, id: PanelId, direction: Direction) -> Option<Slot> {
+        let parent = self.parent(id).map(Panel::id)?;
+        let from = self.index_in(parent, id)?;
+        if let Some(to) = self
+            .panel(parent)
+            .and_then(|panel| panel.step(from, direction))
+        {
+            let crossing = Crossing {
+                direction,
+                parent,
+                to,
+            };
+            return Some(self.across(&crossing));
+        }
+        let Some(around) = self.parent(parent).map(Panel::id) else {
+            return self.edge(id, direction);
+        };
+        let beside = self.index_in(around, parent)?;
+        let index = beside + usize::from(direction.forward());
+        Some(Slot {
+            parent: around,
+            index,
+        })
     }
 
     /// Takes the Panel `id` from where it is and puts it at `slot`, which counts the children
@@ -33,19 +58,14 @@ impl<C> Layout<C> {
         }
     }
 
-    /// Returns where the Panel `id` lands when it moves over `crossing`, which leads to its
-    /// nearest neighbor.
-    fn across(&self, id: PanelId, crossing: &Crossing) -> Slot {
+    /// Returns where the Panel lands when it moves over `crossing`, which leads to its neighbor
+    /// in the same Panel.
+    fn across(&self, crossing: &Crossing) -> Slot {
         let Crossing {
             direction,
             parent,
-            from,
             to,
         } = *crossing;
-        if self.index_in(parent, id).is_none() {
-            let index = from + usize::from(direction.forward());
-            return Slot { parent, index };
-        }
         match self.child(crossing).filter(|to| self.has_children(*to)) {
             Some(neighbor) => self.entrance(neighbor, direction),
             None => Slot { parent, index: to },

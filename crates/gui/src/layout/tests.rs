@@ -530,6 +530,26 @@ fn a_panel_leaves_the_panel_around_it_to_land_beside_it() {
 }
 
 #[test]
+fn a_panel_leaves_a_nested_parent_one_level_at_a_time() {
+    assert_eq!(
+        after("h[a h[h[b* c] d] e]", |layout| layout.move_toward(Left)),
+        "h[a h[b* c d] e]"
+    );
+    assert_eq!(
+        after("h[a h[h[b c*] d] e]", |layout| layout.move_toward(Right)),
+        "h[a h[b c* d] e]"
+    );
+    assert_eq!(
+        after("v[a v[v[b* c] d] e]", |layout| layout.move_toward(Up)),
+        "v[a v[b* c d] e]"
+    );
+    assert_eq!(
+        after("v[a v[v[b c*] d] e]", |layout| layout.move_toward(Down)),
+        "v[a v[b c* d] e]"
+    );
+}
+
+#[test]
 fn a_panel_with_nothing_that_way_takes_the_edge_of_the_window() {
     assert_eq!(
         after("h[a v[b* c d]]", |layout| layout.move_toward(Right)),
