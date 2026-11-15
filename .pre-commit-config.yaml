@@ -64,6 +64,23 @@ repos:
         pass_filenames: false
         always_run: true
 
+      # Mutation-tests the staged changes: cargo-mutants breaks each changed function in turn
+      # and expects some test to fail, which catches tests that cover code without constraining
+      # it. Only mutants touching the staged diff run. The baseline run is skipped because the
+      # tests hook has just proven the unmutated tree green, which is why this hook comes after
+      # it. Reports land under target, which git ignores.
+      - id: mutants
+        name: mutation-test staged changes
+        entry: >-
+          sh -c 'diff=$(mktemp)
+          && git diff --cached > "$diff"
+          && cargo mutants --in-diff "$diff" --test-tool=nextest --baseline=skip
+          --timeout=120 --build-timeout=900 --output target;
+          status=$?; rm -f "$diff"; exit $status'
+        language: system
+        pass_filenames: false
+        files: \.rs$
+
       - id: conventional-commit
         name: conventional commit message
         entry: committed --commit-file

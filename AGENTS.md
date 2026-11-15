@@ -5,7 +5,7 @@ Use the vocabulary in `GLOSSARY.md`. Design decisions are in `docs/adr/`. Before
 ## Setup
 
 ```sh
-cargo install --locked cargo-llvm-cov cargo-crap4rust cargo-nextest cargo-insta committed
+cargo install --locked cargo-llvm-cov cargo-crap4rust cargo-nextest cargo-insta cargo-mutants committed
 brew install prek neovim
 prek install
 ```
