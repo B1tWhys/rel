@@ -335,6 +335,11 @@ impl Sessions for TestSessions {
             Checkout::Worktree => Err("the Session works in the main checkout".to_owned()),
         }
     }
+
+    fn worktree_path(&self, id: &str) -> Option<PathBuf> {
+        let worktree = worktree_of(&self.dir, id);
+        worktree.is_dir().then_some(worktree)
+    }
 }
 
 /// Returns where a test keeps the worktree of the Session with id `id` stored in `dir`, which it

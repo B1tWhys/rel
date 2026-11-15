@@ -268,6 +268,7 @@ impl Window {
             renamable: false,
             connections: self.sessions.connections().names,
             current: Some(&unstarted.connection),
+            worktree: None,
             rename: Part::Rename.id(panel),
         };
         let notices = (unstarted.notices.iter()).map(|words| text(format!("Note: {words}")).into());

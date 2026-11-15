@@ -206,6 +206,9 @@ pub trait Sessions {
     /// Fails, saying why for the person to read, if there is no such checkout to build, such as
     /// the worktree of a Session that works in the main checkout.
     fn harness_source(&self, checkout: Checkout, id: &str) -> Result<PathBuf, String>;
+
+    /// Returns the absolute path to the worktree of the Session with id `id`, if it has one.
+    fn worktree_path(&self, id: &str) -> Option<PathBuf>;
 }
 
 /// What the process does once the window has closed for a Rebuild.
@@ -378,6 +381,8 @@ pub enum Message {
     /// The person chose the Connection with this name for the Session on screen, as
     /// `/connection` does.
     SwitchConnection(String),
+    /// The person asked to put the Session on screen's worktree path on the clipboard.
+    CopyWorktreePath(String),
     /// The person asked to put the Session on screen away, as `/archive` does, which refuses if
     /// that would lose work.
     Archive,
@@ -822,10 +827,10 @@ impl Window {
         failure.map_or_else(Task::none, |failure| self.notice(failure))
     }
 
-    /// Acts on a request to show another Session, to start a new one, or to change the one on
-    /// screen from the menu. Choosing something from a menu, or another Session from a Sessions
-    /// List, closes every menu. Nothing else does, so that passing time and keys pressed
-    /// elsewhere leave them open.
+    /// Acts on a request to show another Session, to start a new one, or to act on the one on
+    /// screen from the Session menu. Choosing something from a menu, or another Session from a
+    /// Sessions List, closes every menu. Nothing else does, so that passing time and keys
+    /// pressed elsewhere leave them open.
     fn switch(&mut self, message: Message) -> Task<Message> {
         let chosen = matches!(
             message,
@@ -835,6 +840,7 @@ impl Window {
                 | Message::NewScratchSession
                 | Message::Archive
                 | Message::SwitchConnection(_)
+                | Message::CopyWorktreePath(_)
         );
         if chosen {
             self.close_menus();
@@ -846,6 +852,7 @@ impl Window {
             Message::NewScratchSession => self.general_command("/scratch"),
             Message::Archive => self.command("/archive"),
             Message::SwitchConnection(name) => self.command(&format!("/connection {name}")),
+            Message::CopyWorktreePath(path) => clipboard::write(path),
             Message::LongestWaiting => self.show_longest_waiting(),
             _ => Task::none(),
         }
@@ -1001,11 +1008,16 @@ impl Window {
         let open = viewing.menu != Menu::Closed;
         let connections = view.connections();
         let current = connections.map(Connections::current);
+        let worktree = self
+            .sessions
+            .worktree_path(&viewing.session)
+            .map(|path| path.to_string_lossy().into_owned());
         let offer = menu::Offer {
             archivable: !view.state().in_turn(),
             renamable: true,
             connections: connections.map_or_default(Connections::names),
             current,
+            worktree,
             rename: Part::Rename.id(panel),
         };
         let transcript = stack![

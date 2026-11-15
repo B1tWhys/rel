@@ -2,10 +2,10 @@
 //!
 //! Every bar starts with the dropdown that changes the Content Panel to another Panel Type in
 //! place. A Session View's bar goes on with the Session menu, which holds what the person can do
-//! to the Session on screen besides talking to it: start another, rename it, and archive it, and
-//! a Connection dropdown that moves it to another Connection. Then come the Interrupt and
-//! Rebuild buttons. A Sessions List's bar goes on with a button that opens an Empty Session
-//! View. One menu is open at a time.
+//! to the Session on screen besides talking to it: start another, rename it, copy the path to
+//! its worktree, and archive it, and a Connection dropdown that moves it to another Connection.
+//! Then come the Interrupt and Rebuild buttons. A Sessions List's bar goes on with a button that
+//! opens an Empty Session View. One menu is open at a time.
 
 use iced::alignment::Vertical;
 use iced::widget::{
@@ -103,6 +103,8 @@ pub struct Offer<'a> {
     pub connections: Vec<String>,
     /// The name of the Connection the Session runs on. Missing before it is opened.
     pub current: Option<&'a str>,
+    /// The absolute path to the Session's worktree, if it has one.
+    pub worktree: Option<String>,
     /// The id to give the field the person renames the Session in, by which the window focuses
     /// it.
     pub rename: Id,
@@ -254,11 +256,16 @@ fn session_menu<'a>(offer: &Offer<'_>, renaming: Option<&'a String>) -> Element<
         ),
     };
     let archive = offer.archivable.then_some(Message::Archive);
+    let copy_worktree_path = offer
+        .worktree
+        .as_ref()
+        .map(|path| Message::CopyWorktreePath(path.clone()));
     let items = column![
         item("New", Some(Message::NewSession)),
         item("New in main checkout", Some(Message::NewMainSession)),
         item("New scratch", Some(Message::NewScratchSession)),
         rename,
+        item("Copy Worktree Path", copy_worktree_path),
         item("Archive", archive),
     ];
     panel(items)
@@ -350,6 +357,7 @@ mod tests {
             renamable: false,
             connections: Vec::new(),
             current: None,
+            worktree: None,
             rename: Id::new("rename"),
         };
         let lists = [
@@ -396,5 +404,43 @@ mod tests {
             after([MenuEvent::RenameEdited("lost".into())]),
             Menu::Closed
         );
+    }
+
+    #[test]
+    fn the_session_menu_copies_the_worktree_path_when_there_is_one() {
+        let offer = Offer {
+            archivable: false,
+            renamable: false,
+            connections: Vec::new(),
+            current: None,
+            worktree: Some("/work/1".into()),
+            rename: Id::new("rename"),
+        };
+        let mut ui = iced_test::simulator(dropdown(&Menu::Session, &offer));
+
+        let _ = ui.click("Copy Worktree Path").unwrap();
+
+        let messages: Vec<_> = ui.into_messages().collect();
+        assert!(
+            matches!(messages.as_slice(), [Message::CopyWorktreePath(path)] if path == "/work/1"),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn the_session_menu_has_no_worktree_path_to_copy_without_a_worktree() {
+        let offer = Offer {
+            archivable: false,
+            renamable: false,
+            connections: Vec::new(),
+            current: None,
+            worktree: None,
+            rename: Id::new("rename"),
+        };
+        let mut ui = iced_test::simulator(dropdown(&Menu::Session, &offer));
+
+        let _ = ui.click("Copy Worktree Path").unwrap();
+
+        assert!(ui.into_messages().next().is_none());
     }
 }

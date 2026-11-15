@@ -9,7 +9,7 @@ use iced::keyboard::Modifiers;
 use sstack::session::SessionSummary;
 
 use super::*;
-use crate::test_support::{Done, TestSessions, path_of, store};
+use crate::test_support::{Done, TestSessions, path_of, store, worktree_of};
 
 /// Opens a window like [`window`], whose later Sessions come from `sessions` once `configure`
 /// has set them up, returning what those Sessions did.
@@ -579,6 +579,47 @@ async fn the_session_menu_renames_and_starts_sessions_then_closes() {
     assert_eq!(super::layout_keys::shape(&window), "h[list 1 new-main*]");
     assert_eq!(*window.open_menu(), Menu::Closed);
     assert_eq!(window.update(Message::Renamed).units(), 0);
+}
+
+#[tokio::test]
+async fn copying_the_worktree_path_puts_it_on_the_clipboard_and_closes_the_menu() {
+    let (dir, mut window) = window(vec![]);
+    std::fs::create_dir_all(worktree_of(dir.path(), "1")).unwrap();
+    click(&mut window, "Session");
+
+    let mut ui = simulator(window.view());
+    let _ = ui.click("Copy Worktree Path").unwrap();
+    let messages: Vec<_> = ui.into_messages().collect();
+    let copied: Vec<_> = said(messages.clone())
+        .into_iter()
+        .filter_map(|message| match message {
+            Message::CopyWorktreePath(path) => Some(path),
+            _ => None,
+        })
+        .collect();
+    let worktree = worktree_of(dir.path(), "1");
+    assert_eq!(copied, [worktree.to_string_lossy().into_owned()]);
+
+    for message in messages {
+        let _ = window.update(message);
+    }
+    assert_eq!(*window.open_menu(), Menu::Closed);
+}
+
+#[tokio::test]
+async fn copying_the_worktree_path_does_nothing_without_a_worktree() {
+    let (_dir, mut window) = window(vec![]);
+    click(&mut window, "Session");
+
+    let mut ui = simulator(window.view());
+    let _ = ui.click("Copy Worktree Path").unwrap();
+    let messages = said(ui.into_messages());
+
+    assert!(
+        !messages
+            .iter()
+            .any(|message| matches!(message, Message::CopyWorktreePath(_)))
+    );
 }
 
 #[tokio::test]

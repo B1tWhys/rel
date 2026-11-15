@@ -279,6 +279,11 @@ impl Sessions for LiveSessions {
     fn harness_source(&self, checkout: Checkout, id: &str) -> Result<PathBuf, String> {
         running_harness::source_to_build(checkout, &workspace::worktree_path(&self.main, id))
     }
+
+    fn worktree_path(&self, id: &str) -> Option<PathBuf> {
+        let worktree = workspace::worktree_path(&self.main, id);
+        worktree.is_dir().then_some(worktree)
+    }
 }
 
 /// Builds `sstack-gui` from the checkout of the Harness Source at `source` for a Rebuild, ending
