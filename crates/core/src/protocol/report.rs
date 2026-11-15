@@ -35,7 +35,8 @@ pub enum SessionReport {
     /// The Rebuild's build finished, with the new binary or what went wrong.
     BuildFinished(Result<PathBuf, String>),
     /// The person answered that the Session should be archived once its running Turn ends, after
-    /// the `land` tool moved its work onto the main branch. The interface puts it away then.
+    /// the `land` tool moved its work onto the main branch. The Running Harness remembers the
+    /// request and has the interface put the Session away once that Turn ends for good.
     ArchiveRequested,
     /// The Running Harness has something to tell the person, such as a mistyped Human Command.
     Notice(String),

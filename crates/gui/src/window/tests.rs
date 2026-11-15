@@ -10,7 +10,7 @@ use iced_test::{Simulator, runtime, simulator};
 use serde_json::json;
 use sstack::connection::scripted::{Scripted, ScriptedProvider};
 use sstack::open_session::SessionState;
-use sstack::protocol::{AgentEvent, ApprovalRequest, Reply, ToolCallSummary, Verdict};
+use sstack::protocol::{AgentEvent, ApprovalRequest, Reply, ToolCallSummary, TurnEnd, Verdict};
 use sstack::session::{Entry, Naming, StopReason, ToolCall};
 use tempfile::TempDir;
 

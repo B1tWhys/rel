@@ -149,6 +149,10 @@ pub enum Outcome<'a> {
     /// [`Command::Archive`], [`Command::Vim`], [`Command::Rename`] or [`Command::Connection`]. No
     /// other comes back.
     Command(Command<'a>),
+    /// A request to put the focused Session away, because the person asked for that when the
+    /// `land` tool landed its work, and the Turn that was running has now ended. The interface
+    /// still refuses, saying why, if archiving would lose work.
+    Archive,
     /// A request to start building this checkout of the Harness Source for a Rebuild, whose
     /// result the interface passes to [`RunningHarness::build_finished`]. A
     /// [`Checkout::Worktree`] means the worktree of the Session the person asked from.

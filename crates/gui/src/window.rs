@@ -45,7 +45,7 @@ use sstack::connection::Connections;
 use sstack::open_session::{
     Exit, OpenSessions, Outcome, Place, Refusal, Run, SessionController, SessionState, Start,
 };
-use sstack::protocol::{ReportSender, SessionReport, TurnEnd};
+use sstack::protocol::{ReportSender, SessionReport};
 use sstack::running_harness::{InSession, Phase, RunningHarness};
 use sstack::session::{SessionSummary, window_title};
 use sstack::vim::VimEvent;
@@ -267,9 +267,6 @@ pub struct Window {
     /// release. The Layout is not saved meanwhile, whatever else happens, so that a drag is
     /// written once.
     dragging: bool,
-    /// Sessions the person asked to archive once their running Turn ends, after the `land` tool
-    /// landed their work.
-    archive_after_turn: Vec<String>,
 }
 
 /// Something that happened in the window, for [`Window::update`] to act on.
@@ -392,19 +389,6 @@ pub enum Message {
     Tick,
 }
 
-/// What the window needs while handling one report from a Session, gathered so that the handling
-/// can be split into small functions.
-struct Incoming<'a> {
-    /// The Session's id.
-    id: &'a str,
-    /// What core reported.
-    report: &'a SessionReport,
-    /// The Session's position in `views`.
-    index: usize,
-    /// The task that keeps the newest output in view, if the transcript changed.
-    follow: Task<Message>,
-}
-
 impl Window {
     /// Opens the window on the readied Sessions and the saved Layout, starts an agent for the
     /// Session of every Session View in it, and carries on every Turn an earlier run left
@@ -436,7 +420,6 @@ impl Window {
             rebuild_asked_in: None,
             layout_file,
             dragging: false,
-            archive_after_turn: Vec::new(),
         };
         let first = first.map(|first| window.adopt(first));
         match window.layout_file.read() {
@@ -1353,69 +1336,14 @@ impl Window {
         } else {
             Task::none()
         };
-        self.handle_report(Incoming {
-            id,
-            report,
-            index,
-            follow,
-        })
+        let outcome = self.drive(index, Happened::Reported(report));
+        Task::batch([follow, self.carry_out(index, outcome)])
     }
 
     /// Returns whether the Session with id `id` is on screen.
     fn showing(&self, id: &str) -> bool {
         self.panel_of(id)
             .is_some_and(|panel| self.layout.on_show(panel))
-    }
-
-    /// Handles `incoming`, asking about archiving when that is what it reports.
-    fn handle_report(&mut self, incoming: Incoming<'_>) -> Task<Message> {
-        if matches!(incoming.report, SessionReport::ArchiveRequested) {
-            return self.remember_archive(incoming.id, incoming.follow);
-        }
-        self.pass_report(incoming)
-    }
-
-    /// Notes that the person asked to archive the Session once its Turn ends.
-    fn remember_archive(&mut self, id: &str, follow: Task<Message>) -> Task<Message> {
-        if !self.archive_after_turn.iter().any(|asked| asked == id) {
-            self.archive_after_turn.push(id.to_owned());
-        }
-        follow
-    }
-
-    /// Passes a report to the Running Harness and, once a Turn the person asked to archive has
-    /// ended, puts the Session away.
-    fn pass_report(&mut self, incoming: Incoming<'_>) -> Task<Message> {
-        let outcome = self.drive(incoming.index, Happened::Reported(incoming.report));
-        let exiting = matches!(&outcome, Some(Outcome::Exit(_)));
-        let carried = self.carry_out(incoming.index, outcome);
-        let asked = !exiting && turn_has_ended(incoming.report);
-        let archive = self.archive_if_asked(incoming.id, asked);
-        Task::batch([incoming.follow, carried, archive])
-    }
-
-    /// Puts the Session away once its Turn ends, if the person asked to archive it.
-    fn archive_if_asked(&mut self, id: &str, asked: bool) -> Task<Message> {
-        if !asked {
-            return Task::none();
-        }
-        let Some(pos) = self.archive_after_turn.iter().position(|asked| asked == id) else {
-            return Task::none();
-        };
-        self.archive_after_turn.remove(pos);
-        self.archive_now_if_idle(id)
-    }
-
-    /// Archives the Session if its Turn is no longer running.
-    fn archive_now_if_idle(&mut self, id: &str) -> Task<Message> {
-        let Some(index) = self.position(id) else {
-            return Task::none();
-        };
-        if self.views[index].state().in_turn() {
-            Task::none()
-        } else {
-            self.archive_by_id(id)
-        }
     }
 
     /// Has the Running Harness act on what `happened` in the Session at position `index`, with
@@ -1448,6 +1376,10 @@ impl Window {
             }
             Some(Outcome::Refused(refusal)) => self.notice(refusal_text(&refusal)),
             Some(Outcome::Command(command)) => self.human_command(&command),
+            Some(Outcome::Archive) => {
+                let id = self.views[index].id().to_owned();
+                self.archive_by_id(&id)
+            }
             Some(Outcome::StartBuild(checkout)) => self.start_build(checkout, index),
             outcome => self.wind_down(outcome),
         }
@@ -1934,17 +1866,6 @@ fn close_focused(layout: &mut Layout<Content>) {
 /// Returns whether the transcript's `viewport` has its newest output in view.
 fn at_end(viewport: &Viewport) -> bool {
     viewport.absolute_offset_reversed().y <= FOLLOW_SLACK
-}
-
-/// Returns whether `report` ends a Turn for good, as opposed to parking it to carry on later.
-fn turn_has_ended(report: &SessionReport) -> bool {
-    matches!(
-        report,
-        SessionReport::TurnEnded(
-            Ok(TurnEnd::Finished | TurnEnd::Truncated | TurnEnd::Refused | TurnEnd::Cancelled)
-                | Err(_)
-        )
-    )
 }
 
 /// Returns the words that tell the person why the Running Harness refused what they asked.

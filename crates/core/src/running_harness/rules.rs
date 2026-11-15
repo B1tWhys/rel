@@ -298,7 +298,8 @@ impl InSession<'_> {
     }
 
     /// Acts on what core reported about the Session. A question asked during a Rebuild is put
-    /// off at once.
+    /// off at once. A report that ends the Turn for good in a Session the person asked to
+    /// archive comes back as [`Outcome::Archive`].
     #[must_use]
     pub fn report(mut self, report: &SessionReport) -> Option<Outcome<'static>> {
         self.sessions.focus.report(report);
@@ -310,7 +311,8 @@ impl InSession<'_> {
         } else {
             None
         };
-        self.harness.settle(&mut self.sessions).or(next)
+        let archive = self.sessions.focus.take_archive(report);
+        self.harness.settle(&mut self.sessions).or(next).or(archive)
     }
 
     /// Carries on after the Session's Turn ended: a parked Turn carries on, or else the next Turn

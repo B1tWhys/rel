@@ -37,6 +37,9 @@ pub struct SessionController {
     connections: Option<Connections>,
     /// Whether the Session may Rebuild.
     rebuildable: bool,
+    /// Whether the person asked, when the `land` tool landed the Session's work, to archive the
+    /// Session once its running Turn ends.
+    archive_asked: bool,
 }
 
 /// What a Session's running Turn waits for the person to answer, and where the answer goes.
@@ -93,6 +96,7 @@ impl SessionController {
             open: None,
             connections: None,
             rebuildable: true,
+            archive_asked: false,
         }
     }
 
@@ -216,6 +220,10 @@ impl SessionController {
                 self.open = Some(Open::Questions(request.reply.clone()));
                 SessionEvent::Asked
             }
+            SessionReport::ArchiveRequested => {
+                self.archive_asked = true;
+                return;
+            }
             SessionReport::TurnEnded(Ok(TurnEnd::Paused | TurnEnd::PutOff)) => SessionEvent::Parked,
             SessionReport::TurnEnded(_) => SessionEvent::TurnEnded,
             _ => return,
@@ -224,6 +232,19 @@ impl SessionController {
             self.open = None;
         }
         self.moved(event);
+    }
+
+    /// Takes the person's request to archive the Session, made when the `land` tool landed its
+    /// work, if `report` ends the running Turn for good rather than parking it. Returns the
+    /// outcome that has the interface put the Session away, or nothing if the person never asked.
+    /// A new Turn already running, started on Queued Prompts, drops the request instead, because
+    /// the person asked for more work.
+    pub(crate) fn take_archive(&mut self, report: &SessionReport) -> Option<Outcome<'static>> {
+        if !self.archive_asked || !ends_turn(report) {
+            return None;
+        }
+        self.archive_asked = false;
+        (!self.state.in_turn()).then_some(Outcome::Archive)
     }
 
     /// Starts a Turn on `text`, or queues it for the running Turn if there is one. `typed` is the
@@ -281,6 +302,17 @@ impl SessionController {
     fn moved(&mut self, event: SessionEvent) {
         self.state = self.state.after(event);
     }
+}
+
+/// Returns whether `report` ends a Turn for good, as opposed to parking it to carry on later.
+fn ends_turn(report: &SessionReport) -> bool {
+    matches!(
+        report,
+        SessionReport::TurnEnded(
+            Ok(TurnEnd::Finished | TurnEnd::Truncated | TurnEnd::Refused | TurnEnd::Cancelled)
+                | Err(_)
+        )
+    )
 }
 
 /// Some of an interface's open Sessions, however it keeps them, which the Running Harness reaches
@@ -481,6 +513,56 @@ mod tests {
 
         assert_eq!(ended, Some(Outcome::Withdrawn("more".into())));
         assert_eq!(working.state(), SessionState::Idle);
+    }
+
+    #[tokio::test]
+    async fn an_archive_request_is_kept_until_the_turn_ends_for_good() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = controller(&dir, "a");
+        let mut harness = RunningHarness::default();
+        let _ = harness
+            .in_session(&mut session, &mut NoOtherSessions)
+            .submit("go");
+
+        let remembered = harness
+            .in_session(&mut session, &mut NoOtherSessions)
+            .report(&SessionReport::ArchiveRequested);
+        assert_eq!(remembered, None);
+        let parked = harness
+            .in_session(&mut session, &mut NoOtherSessions)
+            .report(&ended(TurnEnd::Paused));
+        assert_eq!(parked, None);
+
+        let archive = harness
+            .in_session(&mut session, &mut NoOtherSessions)
+            .report(&ended(TurnEnd::Finished));
+        assert_eq!(archive, Some(Outcome::Archive));
+    }
+
+    #[tokio::test]
+    async fn a_next_turn_on_queued_prompts_drops_the_archive_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = controller(&dir, "a");
+        let mut harness = RunningHarness::default();
+        for line in ["go", "more"] {
+            let _ = harness
+                .in_session(&mut session, &mut NoOtherSessions)
+                .submit(line);
+        }
+        let _ = harness
+            .in_session(&mut session, &mut NoOtherSessions)
+            .report(&SessionReport::ArchiveRequested);
+
+        let next = harness
+            .in_session(&mut session, &mut NoOtherSessions)
+            .report(&ended(TurnEnd::Finished));
+        assert_eq!(next, Some(Outcome::TurnStarted("more".into())));
+
+        let after = harness
+            .in_session(&mut session, &mut NoOtherSessions)
+            .report(&ended(TurnEnd::Finished));
+        assert_eq!(after, None);
+        assert_eq!(session.state(), SessionState::Idle);
     }
 
     #[tokio::test]

@@ -23,7 +23,7 @@ use sstack::workspace::Checkout;
 
 use super::component::{Component, KeyOutcome};
 use super::components::{Activity, Row, SIDEBAR_WIDTH, Sidebar};
-use sstack::protocol::{SessionReport, TurnEnd};
+use sstack::protocol::SessionReport;
 
 use super::event::{Action, Event, EventReceiver};
 use super::pane::{Opened, Pane};
@@ -121,9 +121,6 @@ pub struct App<'a> {
     /// Whether the person has heard that nvim is missing, which every Session would otherwise
     /// repeat.
     told_nvim_missing: bool,
-    /// Sessions the person asked to archive once their running Turn ends, after the `land` tool
-    /// landed their work.
-    archive_after_turn: Vec<String>,
 }
 
 #[bon]
@@ -158,7 +155,6 @@ impl<'a> App<'a> {
             cursor_style: SetCursorStyle::DefaultUserShape,
             title: String::new(),
             told_nvim_missing: false,
-            archive_after_turn: Vec::new(),
         }
     }
 }
@@ -247,16 +243,11 @@ impl App<'_> {
     fn pass_on(&mut self, id: &str, event: &Event) -> Option<Exit> {
         let index = self.position(id)?;
         self.panes[index].observe(event, index == self.shown);
-        if let Event::Vim(vim) = event {
-            return self.vim_event(index, vim);
+        match event {
+            Event::Vim(vim) => self.vim_event(index, vim),
+            Event::Report(report) => self.drive(index, Happened::Reported(report)),
+            _ => None,
         }
-        let Event::Report(report) = event else {
-            return None;
-        };
-        if matches!(report, SessionReport::ArchiveRequested) {
-            return self.remember_archive(id);
-        }
-        self.pass_report(id, report)
     }
 
     /// Handles something nvim reported for the Session at position `index`.
@@ -268,45 +259,6 @@ impl App<'_> {
                 None
             }
             VimEvent::State(_) => None,
-        }
-    }
-
-    /// Notes that the person asked to archive the Session once its Turn ends.
-    fn remember_archive(&mut self, id: &str) -> Option<Exit> {
-        if !self.archive_after_turn.iter().any(|asked| asked == id) {
-            self.archive_after_turn.push(id.to_owned());
-        }
-        None
-    }
-
-    /// Passes a report to the Running Harness and, once a Turn the person asked to archive has
-    /// ended, puts the Session away.
-    fn pass_report(&mut self, id: &str, report: &SessionReport) -> Option<Exit> {
-        let index = self.position(id)?;
-        let exit = self.drive(index, Happened::Reported(report));
-        self.archive_if_asked(id, exit.is_none() && turn_has_ended(report));
-        exit
-    }
-
-    /// Puts the Session away once its Turn ends, if the person asked to archive it.
-    fn archive_if_asked(&mut self, id: &str, asked: bool) {
-        if !asked {
-            return;
-        }
-        let Some(pos) = self.archive_after_turn.iter().position(|asked| asked == id) else {
-            return;
-        };
-        self.archive_after_turn.remove(pos);
-        self.archive_now_if_idle(id);
-    }
-
-    /// Archives the Session if its Turn is no longer running.
-    fn archive_now_if_idle(&mut self, id: &str) {
-        let Some(index) = self.position(id) else {
-            return;
-        };
-        if !self.panes[index].state().in_turn() {
-            self.archive_by_id(id);
         }
     }
 
@@ -332,6 +284,10 @@ impl App<'_> {
             }
             Outcome::Refused(refusal) => self.notice(refusal_text(&refusal)),
             Outcome::Command(command) => self.command(&command),
+            Outcome::Archive => {
+                let id = self.panes[index].id().to_owned();
+                self.archive_by_id(&id);
+            }
             Outcome::StartBuild(checkout) => {
                 let id = self.panes[index].id().to_owned();
                 self.sessions.start_build(checkout, &id);
@@ -740,17 +696,6 @@ fn refusal_text(refusal: &Refusal) -> String {
     }
 }
 
-/// Returns whether `report` ends a Turn for good, as opposed to parking it to carry on later.
-fn turn_has_ended(report: &SessionReport) -> bool {
-    matches!(
-        report,
-        SessionReport::TurnEnded(
-            Ok(TurnEnd::Finished | TurnEnd::Truncated | TurnEnd::Refused | TurnEnd::Cancelled)
-                | Err(_)
-        )
-    )
-}
-
 /// Returns what the Running Harness is doing in `phase`, with `waiting_for` Turns still running,
 /// if the person should know.
 fn progress(phase: &Phase, waiting_for: usize) -> Option<String> {
@@ -790,6 +735,7 @@ mod tests {
         ModelRequest, Provider, ProviderError, StreamEvent,
         scripted::{Scripted, ScriptedProvider},
     };
+    use sstack::protocol::TurnEnd;
     use sstack::session::{self, AssistantEntry, Entry, SessionLog, StopReason, ToolCall};
     use sstack::vim::{Draft, VimMode, VimState};
     use std::cell::RefCell;
