@@ -54,15 +54,7 @@ impl Bash {
             Err(Failure::TimedOut(limit)) => {
                 Err(ToolError::Failed(format!("timed out after {limit:?}")))
             }
-            Err(Failure::Unavailable(why)) => {
-                let note = format!("The Sandbox is unavailable, so this runs on the host: {why}");
-                let request = CommandRequest {
-                    command: script.to_owned(),
-                    note: Some(note),
-                    can_run_in_sandbox: false,
-                };
-                self.on_host(request).await
-            }
+            Err(Failure::Unavailable(why)) => self.on_host(host_fallback(script, &why)).await,
         }
     }
 
@@ -94,13 +86,7 @@ impl Bash {
                 Err(ToolError::Failed(format!("timed out after {limit:?}")))
             }
             Err(Failure::Unavailable(why)) => {
-                let note = format!("The Sandbox is unavailable, so this runs on the host: {why}");
-                let request = CommandRequest {
-                    command: script.to_owned(),
-                    note: Some(note),
-                    can_run_in_sandbox: false,
-                };
-                let output = Box::pin(self.on_host(request)).await;
+                let output = Box::pin(self.on_host(host_fallback(script, &why))).await;
                 with_notice(output, CHOSEN_SANDBOX_FALLBACK_NOTE)
             }
         }
@@ -119,6 +105,18 @@ impl Bash {
             command.env_remove(name);
         }
         command
+    }
+}
+
+/// Returns the question to put to the person when the Sandbox is unavailable for `why`: whether
+/// `script` may run on the host instead, which is the only place left for it.
+fn host_fallback(script: &str, why: &str) -> CommandRequest {
+    CommandRequest {
+        command: script.to_owned(),
+        note: Some(format!(
+            "The Sandbox is unavailable, so this runs on the host: {why}"
+        )),
+        can_run_in_sandbox: false,
     }
 }
 
