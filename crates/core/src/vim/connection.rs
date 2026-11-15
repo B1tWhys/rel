@@ -58,10 +58,7 @@ impl Connection {
     /// # Errors
     /// Returns an error if the program cannot be started.
     pub fn open(program: &Path, clean: bool) -> io::Result<Self> {
-        let mut command = Command::new(program);
-        command.args(["--embed", "--headless", "-n", "--cmd", MARK_AS_SSTACK]);
-        command.args(clean.then_some("--clean"));
-        let mut child = command
+        let mut child = embedded(program, clean)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -114,6 +111,22 @@ impl Connection {
     pub async fn wait(&mut self) -> io::Result<ExitStatus> {
         self.child.wait().await
     }
+}
+
+/// Returns the command that starts `program` as an embedded nvim, with the person's config unless
+/// `clean` is set.
+fn embedded(program: &Path, clean: bool) -> Command {
+    let mut command = Command::new(program);
+    command.args(["--embed", "--headless", "-n", "--cmd", MARK_AS_SSTACK]);
+    command.args(clean.then_some("--clean"));
+    if clean {
+        // Nvim's log file defaults to `stdpath("log")/log`. If that path cannot be written, nvim
+        // falls back to `.nvimlog` in the current directory, which a clean run would leave behind
+        // wherever it started. A clean run ignores the person's config, so it has no use for that
+        // log: point it at `/dev/null`, as nvim's own docs suggest for stateless runs.
+        command.env("NVIM_LOG_FILE", "/dev/null");
+    }
+    command
 }
 
 /// Returns the error for a pipe that was asked for but is not there, which should not happen.
@@ -176,6 +189,26 @@ mod tests {
     /// Returns a notification from nvim.
     fn notification(method: &str, last: Value) -> Value {
         to_value((NOTIFICATION, method, vec![last])).unwrap()
+    }
+
+    #[test]
+    fn a_clean_run_points_nvims_log_at_dev_null() {
+        let command = embedded(Path::new("nvim"), true);
+        assert!(command.as_std().get_envs().any(|(name, value)| {
+            name == std::ffi::OsStr::new("NVIM_LOG_FILE")
+                && value == Some(std::ffi::OsStr::new("/dev/null"))
+        }));
+    }
+
+    #[test]
+    fn a_run_with_the_persons_config_leaves_nvims_log_alone() {
+        let command = embedded(Path::new("nvim"), false);
+        assert!(
+            command
+                .as_std()
+                .get_envs()
+                .all(|(name, _)| name != std::ffi::OsStr::new("NVIM_LOG_FILE"))
+        );
     }
 
     #[test]
