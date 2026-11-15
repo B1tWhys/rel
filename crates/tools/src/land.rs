@@ -252,8 +252,10 @@ impl Tool for Land {
         };
         match self.approver.approve(&request).await {
             Verdict::Allow => {
-                let _landing = LAND_LOCK.lock().await;
-                let landed = self.land_on(&target, &branch).await?;
+                let landed = {
+                    let _landing = LAND_LOCK.lock().await;
+                    self.land_on(&target, &branch).await?
+                };
                 Ok(self.offer_archive(landed).await)
             }
             Verdict::Deny => Err(ToolError::Failed("the user denied this landing".to_owned())),
@@ -316,6 +318,25 @@ mod tests {
             }
             self.release.notified().await;
             Verdict::Allow
+        }
+    }
+
+    /// An Asker that tells the test its Question was asked, then waits until told to answer.
+    struct Gagged {
+        /// Tells the test that the archive Question reached the person.
+        asked: tokio::sync::Mutex<Option<oneshot::Sender<()>>>,
+        /// Lets the test tell the person to answer.
+        release: Arc<Notify>,
+    }
+
+    #[async_trait]
+    impl Asker for Gagged {
+        async fn ask(&self, _questions: Vec<Question>) -> Response {
+            if let Some(asked) = self.asked.lock().await.take() {
+                let _ = asked.send(());
+            }
+            self.release.notified().await;
+            Response::Answered(vec![Answer::Choice(1)])
         }
     }
 
@@ -465,6 +486,30 @@ mod tests {
                 .is_err()
         );
         drop(held);
+        run.await.unwrap();
+        assert!(f.dir.path().join("a.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn a_pending_archive_question_holds_up_no_other_landing() {
+        let (reached, reached_rx) = oneshot::channel();
+        let release = Arc::new(Notify::new());
+        let gagged = Arc::new(Gagged {
+            asked: tokio::sync::Mutex::new(Some(reached)),
+            release: release.clone(),
+        });
+        let f = fixture_with(Arc::new(AllowAll), Some(gagged));
+        commit(&f.worktree, "a.txt", "a");
+
+        let run = f.land.run(json!({}));
+        tokio::pin!(run);
+        tokio::select! {
+            _ = &mut run => panic!("the landing finished before the archive Question was asked"),
+            reached = reached_rx => reached.unwrap(),
+        }
+        let free = LAND_LOCK.try_lock();
+        drop(free.expect("a landed Session awaiting its answer holds the lock"));
+        release.notify_one();
         run.await.unwrap();
         assert!(f.dir.path().join("a.txt").exists());
     }
