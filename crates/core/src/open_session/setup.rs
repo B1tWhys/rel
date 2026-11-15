@@ -18,7 +18,8 @@ use crate::connection::{
 };
 use crate::protocol::ReportSender;
 use crate::session::{
-    self, Entry, Naming, SessionError, SessionLog, SessionMetadata, SessionSummary, SkillListing,
+    self, Entry, Naming, SessionError, SessionLog, SessionMetadata, SessionStore, SessionSummary,
+    SkillListing,
 };
 use crate::tools::{Approver, Asker, SessionInfo, ToolBox, ToolContext, ToolFactory};
 use crate::workspace::{self, Containers, Sandbox};
@@ -94,6 +95,21 @@ pub enum Start<'a> {
     NewScratch,
     /// The Scratch Session with this id, or the newest one for [`LATEST`], archived or not.
     ResumeScratch(&'a str),
+}
+
+impl<'a> Start<'a> {
+    /// Returns the [`Start`] that resumes the stored Session with id `id`, which is a Scratch
+    /// Session exactly when `scratch` says so, as a [`SessionSummary`]'s flag does. Resuming a
+    /// Scratch Session any other way looks for its log where project Sessions are stored, and
+    /// fails.
+    #[must_use]
+    pub fn resume(id: &'a str, scratch: bool) -> Self {
+        if scratch {
+            Self::ResumeScratch(id)
+        } else {
+            Self::Resume(id)
+        }
+    }
 }
 
 /// The Connection a run was asked to use, as with `--connection`. It applies to the first
@@ -417,14 +433,26 @@ pub fn scratch_sessions_directory() -> Result<PathBuf, SetupError> {
     Ok(app_dir(dirs::data_dir())?.join("scratch"))
 }
 
-/// Describes the stored Sessions of the project whose main checkout is `main` that are worth
-/// listing, with the Sessions stored in `directory`: those with something in them, those the
-/// person named, and blank ones with a worktree, which would otherwise be left behind unnoticed.
+/// Returns the store of every Session a run started in `directory` can open: the project's
+/// Sessions and the Scratch Sessions.
 ///
 /// # Errors
-/// Fails if `directory` exists but cannot be read.
-pub fn listed_sessions(main: &Path, directory: &Path) -> io::Result<Vec<SessionSummary>> {
-    let mut stored = session::list_sessions(directory)?;
+/// Fails if `directory` cannot be read or the user data directory is unknown.
+pub fn session_store(directory: &Path) -> Result<SessionStore, SetupError> {
+    Ok(SessionStore::new(
+        sessions_directory(directory)?,
+        scratch_sessions_directory()?,
+    ))
+}
+
+/// Describes the stored Sessions of the project whose main checkout is `main` that are worth
+/// listing, among those in `store`: those with something in them, those the person named, and
+/// blank ones with a worktree, which would otherwise be left behind unnoticed.
+///
+/// # Errors
+/// Fails if the project's Sessions directory exists but cannot be read.
+pub fn listed_sessions(main: &Path, store: &SessionStore) -> io::Result<Vec<SessionSummary>> {
+    let mut stored = store.list_project()?;
     stored.retain(|summary| {
         let id = session::session_id(&summary.path);
         let named = summary.first_prompt.is_some() || summary.name.is_some();
@@ -433,18 +461,35 @@ pub fn listed_sessions(main: &Path, directory: &Path) -> io::Result<Vec<SessionS
     Ok(stored)
 }
 
-/// Picks the Session to show first: the one `resume` names, or else a blank Session. One that an
-/// earlier run left unused and unnamed among `stored` is reused, so that merely launching does
-/// not pile up worktrees.
+/// Returns the [`Start`] that resumes the Session with id `wanted` from wherever it is stored:
+/// as a Scratch Session when one among `stored` has that id, or else as a project Session. This
+/// is how `--resume` finds a Scratch Session without being told it is one.
 #[must_use]
-pub fn starting_session<'a>(resume: Option<&'a str>, stored: &'a [SessionSummary]) -> Start<'a> {
+pub fn resuming<'a>(wanted: &'a str, stored: &[SessionSummary]) -> Start<'a> {
+    let scratch = stored
+        .iter()
+        .any(|summary| summary.scratch && session::session_id(&summary.path) == wanted);
+    Start::resume(wanted, scratch)
+}
+
+/// Picks the Session to show first: the one `resume` names, from wherever it is stored, or else
+/// a blank Session. One that an earlier run left unused and unnamed among `stored` is reused, so
+/// that merely launching does not pile up worktrees. `scratch` describes the stored Scratch
+/// Sessions, so that `resume` finds one of them too.
+#[must_use]
+pub fn starting_session<'a>(
+    resume: Option<&'a str>,
+    stored: &'a [SessionSummary],
+    scratch: &[SessionSummary],
+) -> Start<'a> {
     let unused = stored
         .iter()
         .find(|summary| summary.first_prompt.is_none() && summary.name.is_none())
         .and_then(|summary| summary.path.file_stem()?.to_str());
-    resume
-        .or(unused)
-        .map_or(Start::New(Place::Worktree), Start::Resume)
+    match resume {
+        Some(wanted) => resuming(wanted, scratch),
+        None => unused.map_or(Start::New(Place::Worktree), Start::Resume),
+    }
 }
 
 /// Picks the Scratch Session to show first: the one `resume` names, or else the newest blank
@@ -840,13 +885,31 @@ mod tests {
         let spoken = &stored[..1];
         let fresh = Start::New(Place::Worktree);
 
-        assert_eq!(starting_session(None, &stored), Start::Resume("2"));
-        assert_eq!(starting_session(None, spoken), fresh);
-        assert_eq!(starting_session(Some("1"), &stored), Start::Resume("1"));
+        assert_eq!(starting_session(None, &stored, &[]), Start::Resume("2"));
+        assert_eq!(starting_session(None, spoken, &[]), fresh);
+        assert_eq!(
+            starting_session(Some("1"), &stored, &[]),
+            Start::Resume("1")
+        );
 
         let mut named = summary("3", None);
         named.name = Some("for later".into());
-        assert_eq!(starting_session(None, &[named]), fresh);
+        assert_eq!(starting_session(None, &[named], &[]), fresh);
+    }
+
+    #[test]
+    fn resuming_finds_a_scratch_session_by_its_id_alone() {
+        let mut scratch = summary("7", Some("question"));
+        scratch.scratch = true;
+        let stored = [summary("1", Some("hello")), scratch];
+
+        assert_eq!(resuming("7", &stored), Start::ResumeScratch("7"));
+        assert_eq!(resuming("1", &stored), Start::Resume("1"));
+        assert_eq!(resuming("missing", &stored), Start::Resume("missing"));
+        assert_eq!(
+            starting_session(Some("7"), &stored[..1], &stored[1..]),
+            Start::ResumeScratch("7")
+        );
     }
 
     #[test]
@@ -878,8 +941,9 @@ mod tests {
         spoken.append(&Entry::User { text: "hi".into() }).unwrap();
         drop(spoken);
         std::fs::create_dir_all(workspace::worktree_path(main.path(), "2")).unwrap();
+        let store = SessionStore::new(sessions.path().to_owned(), main.path().join("scratch"));
 
-        let listed = listed_sessions(main.path(), sessions.path()).unwrap();
+        let listed = listed_sessions(main.path(), &store).unwrap();
 
         let mut ids: Vec<_> = listed
             .iter()

@@ -170,6 +170,11 @@ impl Pane {
         self.controller.is_some()
     }
 
+    /// Returns whether this is a Scratch Session.
+    pub fn scratch(&self) -> bool {
+        self.scratch
+    }
+
     /// Gives the Session the agent it was missing, and starts nvim if the person wants it, which
     /// spares a Session never opened from running one.
     pub fn attach(&mut self, opened: Opened) {

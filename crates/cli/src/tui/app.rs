@@ -455,10 +455,12 @@ impl App<'_> {
         }
     }
 
-    /// Starts an agent for the Session at position `index`, unless it already has one.
+    /// Starts an agent for the Session at position `index`, unless it already has one. A Scratch
+    /// Session resumes as one, so that its log is found where Scratch Sessions are stored.
     fn ensure_agent(&mut self, index: usize) -> Result<()> {
         if !self.panes[index].has_agent() {
-            let opened = self.sessions.open(Start::Resume(self.panes[index].id()))?;
+            let start = Start::resume(self.panes[index].id(), self.panes[index].scratch());
+            let opened = self.sessions.open(start)?;
             self.panes[index].attach(opened);
         }
         Ok(())
@@ -764,6 +766,9 @@ mod tests {
         archived: Rc<RefCell<Vec<String>>>,
         /// What has happened to builds so far.
         builds: Rc<RefCell<Vec<String>>>,
+        /// How each stored Session was reopened: its id, prefixed with "scratch " when it was
+        /// resumed as a Scratch Session.
+        resumed: Rc<RefCell<Vec<String>>>,
     }
 
     /// Returns where the Session with id `id` is stored in `dir`.
@@ -787,6 +792,9 @@ mod tests {
         archived: Rc<RefCell<Vec<String>>>,
         /// What has happened to builds so far.
         builds: Rc<RefCell<Vec<String>>>,
+        /// How each stored Session was reopened: its id, prefixed with "scratch " when it was
+        /// resumed as a Scratch Session.
+        resumed: Rc<RefCell<Vec<String>>>,
         /// Why opening fails, if it does.
         open_failure: Option<&'static str>,
         /// Why archiving is refused, if it is.
@@ -804,7 +812,14 @@ mod tests {
                 bail!(failure);
             }
             let id = match start {
-                Start::Resume(id) | Start::ResumeScratch(id) => id.to_owned(),
+                Start::Resume(id) => {
+                    self.resumed.borrow_mut().push(id.to_owned());
+                    id.to_owned()
+                }
+                Start::ResumeScratch(id) => {
+                    self.resumed.borrow_mut().push(format!("scratch {id}"));
+                    id.to_owned()
+                }
                 Start::New(place) => {
                     self.places.borrow_mut().push(place);
                     self.created += 1;
@@ -894,6 +909,7 @@ mod tests {
         let places = Rc::default();
         let archived = Rc::default();
         let builds = Rc::default();
+        let resumed = Rc::default();
         let mut sessions = TestSessions {
             root: dir.path().to_owned(),
             provider,
@@ -902,6 +918,7 @@ mod tests {
             places: Rc::clone(&places),
             archived: Rc::clone(&archived),
             builds: Rc::clone(&builds),
+            resumed: Rc::clone(&resumed),
             open_failure: None,
             refusal: None,
             hold_archives: false,
@@ -922,6 +939,7 @@ mod tests {
             places,
             archived,
             builds,
+            resumed,
         }
     }
 
@@ -1426,6 +1444,21 @@ mod tests {
         assert_eq!(h.shown(), "older");
         h.press('y');
         assert_eq!(h.shown(), "first");
+    }
+
+    #[tokio::test]
+    async fn a_stored_scratch_session_reopens_as_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut scratch = summary(&dir, "jot", 100);
+        scratch.scratch = true;
+        let stored = vec![scratch, summary(&dir, "older", 200)];
+        let mut h = start(dir, Arc::new(NeverResponds), stored);
+
+        h.press('e');
+        h.press('e');
+
+        assert_eq!(h.shown(), "jot");
+        assert_eq!(*h.resumed.borrow(), ["older", "scratch jot"]);
     }
 
     #[tokio::test]

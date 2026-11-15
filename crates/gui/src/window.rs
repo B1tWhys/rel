@@ -1491,13 +1491,13 @@ impl Window {
     }
 
     /// Starts an agent for the Session at position `index`, unless it already has one. A
-    /// Session that gets its agent now types into the prompt of the Empty Session View `from`,
-    /// if given, which then has none.
+    /// Scratch Session resumes as one, so that its log is found where Scratch Sessions are
+    /// stored. A Session that gets its agent now types into the prompt of the Empty Session
+    /// View `from`, if given, which then has none.
     fn ensure_agent(&mut self, index: usize, from: Option<PanelId>) -> Result<()> {
         if !self.views[index].has_agent() {
-            let opened = self
-                .sessions
-                .open(Start::Resume(self.views[index].id()), None)?;
+            let start = Start::resume(self.views[index].id(), self.views[index].scratch());
+            let opened = self.sessions.open(start, None)?;
             let prompt = from.and_then(|panel| self.take_unstarted_prompt(panel));
             self.views[index].attach(opened, prompt);
         }

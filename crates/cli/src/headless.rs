@@ -9,10 +9,10 @@ use std::sync::atomic::AtomicBool;
 use anyhow::Result;
 use sstack::agent::{QueuedPrompts, TurnContext};
 use sstack::open_session::{
-    Place, Run, Start, prepare, scratch_sessions_directory, starting_scratch_session,
+    Place, Run, Start, prepare, resuming, session_store, starting_scratch_session,
 };
 use sstack::protocol::{AgentEvent, ReportSender, TurnEnd};
-use sstack::session;
+use sstack::session::{self, SessionSummary};
 use sstack::tools::DenyAll;
 use sstack::workspace::Containers;
 use sstack_tools::standard;
@@ -27,18 +27,9 @@ use crate::describe;
 ///
 /// Succeeds only if the Turn finished normally, so scripts can tell when it did not.
 pub async fn run(args: &Args, prompt: &str) -> Result<ExitCode> {
-    let scratch_stored = if args.scratch {
-        session::list_scratch_sessions(&scratch_sessions_directory()?)?
-    } else {
-        Vec::new()
-    };
-    let start = if args.scratch {
-        starting_scratch_session(args.resume.as_deref(), &scratch_stored)
-    } else {
-        args.resume
-            .as_deref()
-            .map_or(Start::New(Place::MainCheckout), Start::Resume)
-    };
+    let directory = std::env::current_dir()?;
+    let scratch_stored = session_store(&directory)?.list_scratch()?;
+    let start = chosen_start(args, &scratch_stored);
     let Run {
         mut agent,
         session,
@@ -46,7 +37,7 @@ pub async fn run(args: &Args, prompt: &str) -> Result<ExitCode> {
         ..
     } = prepare()
         .start(start)
-        .directory(&std::env::current_dir()?)
+        .directory(&directory)
         .maybe_connection(args.connection.as_deref())
         .maybe_model(args.model.as_deref())
         .approver(|_| Arc::new(DenyAll))
@@ -79,6 +70,20 @@ pub async fn run(args: &Args, prompt: &str) -> Result<ExitCode> {
     );
     println!("\n[session {}]", session::session_id(&session));
     Ok(exit_code(result.ok()))
+}
+
+/// Picks the Session the run works on: a Scratch Session with `--scratch`, the Session
+/// `--resume` names from wherever it is stored, or else a new Session in the main checkout.
+/// `scratch_stored` describes the stored Scratch Sessions, so that `--resume` finds one of them
+/// even without `--scratch`.
+fn chosen_start<'a>(args: &'a Args, scratch_stored: &'a [SessionSummary]) -> Start<'a> {
+    if args.scratch {
+        starting_scratch_session(args.resume.as_deref(), scratch_stored)
+    } else {
+        (args.resume.as_deref()).map_or(Start::New(Place::MainCheckout), |id| {
+            resuming(id, scratch_stored)
+        })
+    }
 }
 
 /// Returns a success exit code only if the Turn finished normally.
@@ -189,6 +194,39 @@ fn tool_finished(name: &str, is_error: bool) -> String {
 mod tests {
     use super::*;
     use sstack::protocol::ToolCallSummary;
+
+    /// Describes a stored, blank Scratch Session with id "7".
+    fn stored_scratch() -> SessionSummary {
+        SessionSummary {
+            path: std::path::PathBuf::from("/scratch/7.jsonl"),
+            first_prompt: None,
+            name: None,
+            modified: std::time::UNIX_EPOCH,
+            parked: false,
+            scratch: true,
+        }
+    }
+
+    #[test]
+    fn resuming_finds_a_scratch_session_even_without_the_scratch_flag() {
+        let stored = [stored_scratch()];
+        let args = crate::tests::args(&["--prompt", "p", "--resume", "7"]);
+        assert_eq!(chosen_start(&args, &stored), Start::ResumeScratch("7"));
+        let args = crate::tests::args(&["--prompt", "p", "--resume", "9"]);
+        assert_eq!(chosen_start(&args, &stored), Start::Resume("9"));
+    }
+
+    #[test]
+    fn without_resume_the_run_starts_new_or_reuses_a_blank_scratch_session() {
+        let stored = [stored_scratch()];
+        let args = crate::tests::args(&["--prompt", "p"]);
+        assert_eq!(
+            chosen_start(&args, &stored),
+            Start::New(Place::MainCheckout)
+        );
+        let args = crate::tests::args(&["--prompt", "p", "--scratch"]);
+        assert_eq!(chosen_start(&args, &stored), Start::ResumeScratch("7"));
+    }
 
     #[test]
     fn events_render_as_readable_text() {

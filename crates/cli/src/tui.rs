@@ -20,7 +20,6 @@ mod pane;
 mod test_support;
 mod theme;
 
-use std::collections::HashSet;
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -41,13 +40,12 @@ use sstack::agent::AgentHandle;
 use sstack::commands::Skill;
 use sstack::open_session::{
     AskedConnection, Start, installed_skills, listed_sessions, main_checkout, personal_skills,
-    prepare, scratch_sessions_directory, sessions_directory, starting_scratch_session,
-    starting_session,
+    prepare, session_store, starting_scratch_session, starting_session,
 };
 use sstack::open_session::{Exit, ReportingApprover, ReportingAsker};
 use sstack::protocol::{ReportSender, SessionReport};
 use sstack::running_harness;
-use sstack::session::SessionSummary;
+use sstack::session::{SessionStore, SessionSummary};
 use sstack::tools::{Approver, Asker};
 use sstack::workspace::{Checkout, Containers};
 use sstack::{session, workspace};
@@ -69,14 +67,11 @@ pub async fn run(args: &Args) -> Result<ExitCode> {
     let (sender, mut events) = mpsc::unbounded_channel();
     let started_in = std::env::current_dir()?;
     let main = main_checkout(&started_in)?;
-    let scratch_directory = scratch_sessions_directory()?;
     let mut sessions = LiveSessions {
         args,
         connection: AskedConnection::new(args.connection.clone()),
         events: sender.clone(),
-        directory: sessions_directory(&started_in)?,
-        scratch: scratch_directory,
-        scratch_ids: HashSet::new(),
+        store: session_store(&started_in)?,
         main: main.clone(),
         started_in: started_in.clone(),
         build: None,
@@ -84,13 +79,8 @@ pub async fn run(args: &Args) -> Result<ExitCode> {
         archiver: Archiver::default(),
     };
     let archiver = sessions.archiver.clone();
-    let mut stored = listed_sessions(&main, &sessions.directory)?;
-    let scratch_stored = session::list_scratch_sessions(&sessions.scratch)?;
-    sessions.scratch_ids.extend(
-        scratch_stored
-            .iter()
-            .map(|summary| session::session_id(&summary.path)),
-    );
+    let mut stored = listed_sessions(&main, &sessions.store)?;
+    let scratch_stored = sessions.store.list_scratch()?;
     let first = sessions.open_first(&stored, &scratch_stored)?;
     stored.extend(scratch_stored);
     let mut app = App::builder()
@@ -124,13 +114,8 @@ struct LiveSessions<'a> {
     main: PathBuf,
     /// The directory the person started the harness in, inside the project.
     started_in: PathBuf,
-    /// Where the project's Sessions are stored.
-    directory: PathBuf,
-    /// Where Scratch Sessions are stored.
-    scratch: PathBuf,
-    /// The ids of the Scratch Sessions this run knows, so that archive and rename reach the
-    /// right directory.
-    scratch_ids: HashSet<String>,
+    /// Where the run's Sessions are stored, which routes each id to the directory that holds it.
+    store: SessionStore,
     /// The container runtime shared by every Session's Sandbox, so that the runtime is chosen and
     /// the image built once.
     containers: Arc<Containers>,
@@ -142,7 +127,6 @@ struct LiveSessions<'a> {
 
 impl Sessions for LiveSessions<'_> {
     fn open(&mut self, start: Start<'_>) -> Result<Opened> {
-        let scratch = matches!(start, Start::NewScratch | Start::ResumeScratch(_));
         let events = &self.events;
         let report_to = |id: &str| SessionSender::new(id, events.clone());
         let approver = |id: &str| -> Arc<dyn Approver> {
@@ -164,9 +148,6 @@ impl Sessions for LiveSessions<'_> {
             .tools(&standard)
             .call()?;
         let id = session::session_id(&run.session);
-        if scratch {
-            self.scratch_ids.insert(id.clone());
-        }
         Ok(Opened {
             agent: AgentHandle::spawn(run.agent, report_to(&id).reporter()),
             path: run.session,
@@ -186,12 +167,12 @@ impl Sessions for LiveSessions<'_> {
     }
 
     fn open_scratch(&mut self) -> Result<Opened> {
-        let stored = session::list_scratch_sessions(&self.scratch)?;
+        let stored = self.store.list_scratch()?;
         self.open(starting_scratch_session(None, &stored))
     }
 
     fn check_archive(&self, id: &str) -> Result<()> {
-        if self.scratch_ids.contains(id) {
+        if self.store.is_scratch(id) {
             return Ok(());
         }
         match workspace::unfinished_work(&self.main, id)? {
@@ -201,30 +182,16 @@ impl Sessions for LiveSessions<'_> {
     }
 
     fn archive(&mut self, id: &str) {
-        let scratch = self.scratch_ids.contains(id);
-        let (main, directory, scratch_directory) = (
-            self.main.clone(),
-            self.directory.clone(),
-            self.scratch.clone(),
-        );
+        let (main, store) = (self.main.clone(), self.store.clone());
         let (events, id) = (self.events.clone(), id.to_owned());
         self.archiver.start(move || {
-            let outcome = if scratch {
-                session::archive_session(&scratch_directory, &id).map_err(|error| error.to_string())
-            } else {
-                put_away(&main, &directory, &id).map_err(|error| error.to_string())
-            };
+            let outcome = put_away(&main, &store, &id).map_err(|error| error.to_string());
             let _ = events.send(Event::Archived { id, outcome });
         });
     }
 
     fn rename(&mut self, id: &str, name: Option<&str>) -> Result<()> {
-        let directory = if self.scratch_ids.contains(id) {
-            &self.scratch
-        } else {
-            &self.directory
-        };
-        Ok(session::name_session(directory, id, name)?)
+        Ok(self.store.rename(id, name)?)
     }
 
     fn start_build(&mut self, checkout: Checkout, id: &str) {
@@ -249,16 +216,18 @@ impl Sessions for LiveSessions<'_> {
 
 impl LiveSessions<'_> {
     /// Opens the first Session of the run: a Scratch Session when `--scratch` was given, or else
-    /// the project Session the run's arguments ask for.
+    /// the Session the run's arguments ask for, with `--resume` finding a stored Scratch Session
+    /// even without `--scratch`.
     fn open_first(
         &mut self,
         stored: &[SessionSummary],
         scratch_stored: &[SessionSummary],
     ) -> Result<Opened> {
+        let resume = self.args.resume.as_deref();
         let start = if self.args.scratch {
-            starting_scratch_session(self.args.resume.as_deref(), scratch_stored)
+            starting_scratch_session(resume, scratch_stored)
         } else {
-            starting_session(self.args.resume.as_deref(), stored)
+            starting_session(resume, stored, scratch_stored)
         };
         self.open(start)
     }
@@ -274,15 +243,18 @@ fn loaded_skills(args: &Args, main: &Path, started_in: &Path) -> Vec<Skill> {
     }
 }
 
-/// Deletes the worktree of the Session with id `id` from the project checked out at `main`, and
-/// moves its log out of `directory` into the archive. Blocks until done, which can take seconds.
+/// Puts the Session with id `id` away: a project Session's worktree is deleted from the project
+/// checked out at `main`, along with any work there, and either kind's log moves into the
+/// archive of the directory that holds it. Blocks until done, which can take seconds.
 ///
 /// # Errors
 /// Returns an error if git refuses to delete the worktree, or the log cannot be moved. If the
 /// worktree survives, the log stays where it was.
-fn put_away(main: &Path, directory: &Path, id: &str) -> Result<()> {
-    workspace::remove_worktree(main, id)?;
-    session::archive_session(directory, id)?;
+fn put_away(main: &Path, store: &SessionStore, id: &str) -> Result<()> {
+    if !store.is_scratch(id) {
+        workspace::remove_worktree(main, id)?;
+    }
+    store.archive(id)?;
     Ok(())
 }
 
@@ -371,11 +343,27 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         let log = session::session_path(&directory, "1");
         std::fs::write(&log, "").unwrap();
+        let store = SessionStore::new(directory.clone(), dir.path().join("scratch"));
 
-        put_away(dir.path(), &directory, "1").unwrap();
+        put_away(dir.path(), &store, "1").unwrap();
 
         assert!(!log.exists());
         assert!(session::restore_session(&directory, "1").unwrap());
+    }
+
+    #[test]
+    fn putting_away_a_scratch_session_archives_it_where_it_is_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let scratch = dir.path().join("scratch");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let log = session::session_path(&scratch, "1");
+        std::fs::write(&log, "").unwrap();
+        let store = SessionStore::new(dir.path().join("sessions"), scratch.clone());
+
+        put_away(dir.path(), &store, "1").unwrap();
+
+        assert!(!log.exists());
+        assert!(session::restore_session(&scratch, "1").unwrap());
     }
 
     #[test]

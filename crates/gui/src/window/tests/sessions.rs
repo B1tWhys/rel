@@ -199,6 +199,25 @@ async fn what_the_person_typed_stays_with_its_session() {
 }
 
 #[tokio::test]
+async fn a_stored_scratch_session_reopens_as_one() {
+    let dir = TempDir::new().unwrap();
+    let mut ready = readied(dir.path(), vec![], &[]);
+    let mut scratch = summary(dir.path(), "5", 20);
+    scratch.scratch = true;
+    ready.stored = vec![scratch, summary(dir.path(), "6", 10)];
+    let sessions = TestSessions::new(dir.path());
+    let done = Rc::clone(&sessions.done);
+    ready.sessions = Box::new(sessions);
+    let mut window = Window::open(ready);
+
+    let _ = window.update(Message::Show("5".into()));
+    let _ = window.update(Message::Show("6".into()));
+
+    assert_eq!(done.borrow().opened, ["5", "6"]);
+    assert_eq!(done.borrow().scratch_resumed, ["5"]);
+}
+
+#[tokio::test]
 async fn the_sessions_list_lists_sessions_longest_wait_first() {
     let (_dir, window) = with_stored();
 

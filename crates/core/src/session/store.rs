@@ -1,4 +1,5 @@
-//! Where a project's Sessions are stored, and moving them in and out of the archive.
+//! Where Sessions are stored, project and Scratch Sessions alike, and moving them in and out of
+//! the archive.
 
 use std::fs;
 use std::io;
@@ -69,7 +70,7 @@ pub struct SessionSummary {
     pub scratch: bool,
 }
 
-/// Describes every Session in `sessions_dir`, except archived ones.
+/// Describes every Session in `sessions_dir`, except archived ones, as project Sessions.
 ///
 /// # Errors
 /// Returns an error if the directory exists but cannot be read.
@@ -77,12 +78,75 @@ pub fn list_sessions(sessions_dir: &Path) -> io::Result<Vec<SessionSummary>> {
     list(sessions_dir, false)
 }
 
-/// Describes every Scratch Session in `sessions_dir`, except archived ones.
-///
-/// # Errors
-/// Returns an error if the directory exists but cannot be read.
-pub fn list_scratch_sessions(sessions_dir: &Path) -> io::Result<Vec<SessionSummary>> {
-    list(sessions_dir, true)
+/// Everywhere a run's stored Sessions can be: the project's directory and the Scratch Sessions'.
+/// Which directory holds a Session's log is what makes it a Scratch Session, so the store can
+/// route any operation to the right directory by id alone.
+#[derive(Debug, Clone)]
+pub struct SessionStore {
+    /// Where the project's Sessions are stored.
+    project: PathBuf,
+    /// Where Scratch Sessions are stored.
+    scratch: PathBuf,
+}
+
+impl SessionStore {
+    /// Creates the store over the directory of the `project`'s Sessions and the `scratch` one.
+    #[must_use]
+    pub fn new(project: PathBuf, scratch: PathBuf) -> Self {
+        Self { project, scratch }
+    }
+
+    /// Returns whether the Session with id `id` is a Scratch Session, which is decided by where
+    /// its log is stored, archived or not.
+    #[must_use]
+    pub fn is_scratch(&self, id: &str) -> bool {
+        session_path(&self.scratch, id).exists() || archived_path(&self.scratch, id).exists()
+    }
+
+    /// Returns the directory that holds the Session with id `id`. An unknown id counts as a
+    /// project Session, so acting on it fails where it would have anyway.
+    fn directory_of(&self, id: &str) -> &Path {
+        if self.is_scratch(id) {
+            &self.scratch
+        } else {
+            &self.project
+        }
+    }
+
+    /// Describes every project Session, except archived ones.
+    ///
+    /// # Errors
+    /// Returns an error if the directory exists but cannot be read.
+    pub fn list_project(&self) -> io::Result<Vec<SessionSummary>> {
+        list(&self.project, false)
+    }
+
+    /// Describes every Scratch Session, except archived ones.
+    ///
+    /// # Errors
+    /// Returns an error if the directory exists but cannot be read.
+    pub fn list_scratch(&self) -> io::Result<Vec<SessionSummary>> {
+        list(&self.scratch, true)
+    }
+
+    /// Puts the Session with id `id` away, whichever kind it is, so that it is no longer listed
+    /// but can still be restored.
+    ///
+    /// # Errors
+    /// Returns an error if the Session cannot be moved.
+    pub fn archive(&self, id: &str) -> io::Result<()> {
+        archive_session(self.directory_of(id), id)
+    }
+
+    /// Makes `name` the Session Name of the Session with id `id`, whichever kind it is. With
+    /// `None`, takes the name away, so that the Session goes back to being known by what the
+    /// person said first.
+    ///
+    /// # Errors
+    /// Returns an error if the name cannot be stored or removed.
+    pub fn rename(&self, id: &str, name: Option<&str>) -> io::Result<()> {
+        name_session(self.directory_of(id), id, name)
+    }
 }
 
 /// Describes every Session in `sessions_dir` as `scratch` says, except archived ones.
@@ -256,18 +320,52 @@ mod tests {
         assert_eq!(listed[1].modified, modified);
     }
 
+    /// Returns a store over fresh `project` and `scratch` directories, with a Session named "p"
+    /// stored in the first and one named "s" in the second.
+    fn populated_store() -> (tempfile::TempDir, tempfile::TempDir, SessionStore) {
+        let project = tempfile::tempdir().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        fs::write(session_path(project.path(), "p"), "").unwrap();
+        fs::write(session_path(scratch.path(), "s"), "").unwrap();
+        let store = SessionStore::new(project.path().to_owned(), scratch.path().to_owned());
+        (project, scratch, store)
+    }
+
     #[test]
-    fn scratch_sessions_are_listed_as_scratch_and_project_ones_are_not() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(session_path(dir.path(), "1"), "").unwrap();
+    fn the_store_tells_sessions_apart_by_where_they_are_stored() {
+        let (_project, _scratch, store) = populated_store();
 
-        let projects = list_sessions(dir.path()).unwrap();
-        let scratches = list_scratch_sessions(dir.path()).unwrap();
-
-        assert_eq!(projects.len(), 1);
+        assert!(store.is_scratch("s"));
+        assert!(!store.is_scratch("p"));
+        assert!(!store.is_scratch("missing"));
+        let projects = store.list_project().unwrap();
+        let scratches = store.list_scratch().unwrap();
         assert!(!projects[0].scratch);
-        assert_eq!(scratches.len(), 1);
         assert!(scratches[0].scratch);
+    }
+
+    #[test]
+    fn the_store_archives_and_renames_each_kind_in_its_directory() {
+        let (project, _scratch, store) = populated_store();
+
+        store.rename("s", Some("notes")).unwrap();
+        store.rename("p", Some("work")).unwrap();
+        assert_eq!(
+            store.list_scratch().unwrap()[0].name.as_deref(),
+            Some("notes")
+        );
+        assert_eq!(
+            store.list_project().unwrap()[0].name.as_deref(),
+            Some("work")
+        );
+
+        store.archive("s").unwrap();
+        assert_eq!(store.list_scratch().unwrap(), vec![]);
+        assert!(store.is_scratch("s"));
+
+        store.archive("p").unwrap();
+        assert_eq!(store.list_project().unwrap(), vec![]);
+        assert!(restore_session(project.path(), "p").unwrap());
     }
 
     #[test]

@@ -205,6 +205,9 @@ pub struct Done {
     /// The ids of the Sessions opened, new or stored, in order, which names a Session twice
     /// if it was opened twice.
     pub opened: Vec<String>,
+    /// The ids of the stored Sessions resumed as Scratch Sessions, in order, besides their
+    /// place in [`opened`](Self::opened).
+    pub scratch_resumed: Vec<String>,
 }
 
 /// Sessions stored in a test's directory, opened with scripted models.
@@ -259,14 +262,18 @@ impl TestSessions {
 
 impl Sessions for TestSessions {
     /// Opens a Session with the next script and [`Self::skills`], on the Connection asked for if
-    /// any. Every Session opened is noted in [`Done::opened`], and a new one in
-    /// [`Done::started`] too.
+    /// any. Every Session opened is noted in [`Done::opened`], a new one in [`Done::started`]
+    /// too, and one resumed as a Scratch Session in [`Done::scratch_resumed`].
     fn open(&mut self, start: Start<'_>, connection: Option<&str>) -> Result<Opened> {
         if self.broken {
             bail!("the Session is open elsewhere");
         }
         let id = match start {
-            Start::Resume(id) | Start::ResumeScratch(id) => id.to_owned(),
+            Start::Resume(id) => id.to_owned(),
+            Start::ResumeScratch(id) => {
+                self.done.borrow_mut().scratch_resumed.push(id.to_owned());
+                id.to_owned()
+            }
             Start::New(place) => self.start(place, connection),
             Start::NewScratch => {
                 let id = format!("scratch{}", self.next);
