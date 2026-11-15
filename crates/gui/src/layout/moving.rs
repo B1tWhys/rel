@@ -51,10 +51,17 @@ impl<C> Layout<C> {
     }
 
     /// Takes the Panel `id` from where it is and puts it at `slot`, which counts the children
-    /// left once `id` is gone.
+    /// left once `id` is gone. A Panel that only changes places among its siblings keeps the
+    /// share of the room it had, so swapping two siblings leaves both the sizes they had.
     fn relocate(&mut self, id: PanelId, slot: Slot) {
-        if let Some(panel) = self.detach(id) {
-            self.attach(slot, panel);
+        let parent = self.parent(id).map(Panel::id);
+        let Some(panel) = self.detach(id) else {
+            return;
+        };
+        let share = panel.share();
+        self.attach(slot, panel);
+        if Some(slot.parent) == parent {
+            self.set_share(id, share);
         }
     }
 

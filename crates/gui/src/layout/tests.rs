@@ -494,6 +494,20 @@ fn a_panel_changes_places_with_a_content_panel_beside_it() {
 }
 
 #[test]
+fn swapping_siblings_leaves_each_panel_its_share() {
+    let mut layout = layout("h[a b]");
+    let a = showing(&layout, 'a');
+    layout.set_share(a, 3.0);
+    layout.focus(a);
+    layout.move_toward(Right);
+    let widths: Vec<f32> = placed(&layout, 410.0)
+        .iter()
+        .map(|(_, rect)| rect[2])
+        .collect();
+    assert_eq!(widths, [100.0, 300.0]);
+}
+
+#[test]
 fn a_panel_moves_into_a_split_or_tab_panel_beside_it() {
     assert_eq!(
         after("h[a* h[b c] d]", |layout| layout.move_toward(Right)),
