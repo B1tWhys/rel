@@ -86,7 +86,7 @@ async fn launching_without_resume_shows_an_empty_session_view_and_starts_no_sess
     let mut ui = simulator(window.view());
     let says = "A first prompt starts a Session in a worktree of its own.";
     assert!(ui.find(says).is_ok());
-    assert!(ui.find("Connection: anthropic").is_ok());
+    assert!(ui.find("anthropic").is_ok());
 }
 
 #[tokio::test]
@@ -161,7 +161,7 @@ async fn an_empty_session_view_takes_the_connection_of_the_session_that_had_focu
 
     let _ = window.update(Message::NewSession);
     assert_eq!(unstarted_ref(&window).connection, "openai");
-    assert!(simulator(window.view()).find("Connection: openai").is_ok());
+    assert!(simulator(window.view()).find("openai").is_ok());
 
     let _ = window.update(Message::NewSession);
     assert_eq!(
@@ -175,12 +175,12 @@ async fn an_empty_session_view_takes_the_connection_of_the_session_that_had_focu
 async fn the_connection_chosen_from_the_menu_is_the_one_the_session_starts_on() {
     let (_dir, mut window, done) = plain_launch();
 
-    for label in ["Session", "Connection >", "openai"] {
+    for label in ["anthropic", "openai"] {
         interact(&mut window, |ui| {
             let _ = ui.click(label).unwrap();
         });
     }
-    assert!(simulator(window.view()).find("Connection: openai").is_ok());
+    assert!(simulator(window.view()).find("openai").is_ok());
     assert_eq!(*window.open_menu(), Menu::Closed);
     let _ = send(&mut window, "hello");
 
@@ -189,7 +189,7 @@ async fn the_connection_chosen_from_the_menu_is_the_one_the_session_starts_on() 
         connection: Some("openai".into()),
     };
     assert_eq!(done.borrow().started, [started]);
-    assert!(simulator(window.view()).find("Connection: openai").is_ok());
+    assert!(simulator(window.view()).find("openai").is_ok());
 }
 
 #[tokio::test]

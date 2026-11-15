@@ -86,12 +86,6 @@ const MIN_PROMPT_WIDTH: f32 = 240.0;
 /// What the button that sends the prompt says.
 const SEND: &str = "Send";
 
-/// What the button that interrupts says.
-const INTERRUPT: &str = "Interrupt";
-
-/// What the button that asks for a Rebuild says.
-const REBUILD: &str = "Rebuild";
-
 /// The size of the buttons' words, in logical pixels, which is iced's default text size.
 const BUTTON_TEXT: f32 = 16.0;
 
@@ -756,7 +750,7 @@ impl Window {
         let content = self
             .menu_panel()
             .and_then(|panel| self.layout.content_mut(panel));
-        let offered = content.filter(|content| content.is_view() || !menu.session_open());
+        let offered = content.filter(|content| content.is_view() || !menu.needs_view());
         if let Some(content) = offered {
             *content.menu_mut() = menu;
         }
@@ -962,10 +956,11 @@ impl Window {
     }
 
     /// Draws the Session View `viewing`, which is the Content Panel `panel`: its bar with the
-    /// Panel Type dropdown and the Session menu, its transcript with any questions for the person, what the Running Harness
-    /// is doing on its way out, and the prompt with its buttons. A pill floats over the bottom
-    /// of the transcript while a question waits out of view. An open menu hangs from the bar
-    /// over the transcript, and a click on the transcript outside it closes it.
+    /// Panel Type, Session and Connection dropdowns and the Interrupt and Rebuild buttons, its
+    /// transcript with any questions for the person, what the Running Harness is doing on its
+    /// way out, and the prompt with its Send button. A pill floats over the bottom of the
+    /// transcript while a question waits out of view. An open menu hangs from the bar over the
+    /// transcript, and a click on the transcript outside it closes it.
     fn session_view<'a>(&'a self, panel: PanelId, viewing: &'a Viewing) -> Element<'a, Message> {
         let Some(view) = self.views.iter().find(|view| view.id() == viewing.session) else {
             return space().into();
@@ -1008,10 +1003,10 @@ impl Window {
             prompt: &view.prompt,
             panel,
             placeholder: "Say something, or type a / command",
-            session: Some(view),
         };
+        let actions = self.bar_actions(Some(view));
         column![
-            menu::session_bar(&viewing.menu, current),
+            menu::session_bar(&viewing.menu, current, &actions),
             transcript,
             self.prompt_row(prompt)
         ]
@@ -1022,7 +1017,7 @@ impl Window {
 
     /// Draws what goes under the transcript of a Session View: what the Running Harness is doing
     /// on its way out, the Human Commands and Skills that fit a name typed after `/` in nvim,
-    /// and the prompt with its buttons, arranged by the width the Session View has, as
+    /// and the prompt with its Send button, arranged by the width the Session View has, as
     /// [`Self::arranged`] says.
     ///
     /// Every Session View draws this in the same place, so that an Empty Session View's prompt
@@ -1040,25 +1035,25 @@ impl Window {
                     .into()
             },
         );
-        let arranged = responsive(move |size| self.arranged(&prompt, size.width)).height(Shrink);
+        let arranged = responsive(move |size| Self::arranged(&prompt, size.width)).height(Shrink);
         column![progress, column![suggestions, arranged]]
             .spacing(SPACING)
             .into()
     }
 
-    /// Draws `prompt` with its buttons in `width` logical pixels: the buttons beside the prompt
-    /// if that leaves the prompt [`MIN_PROMPT_WIDTH`], and otherwise on a row of their own
+    /// Draws `prompt` with its Send button in `width` logical pixels: the button beside the
+    /// prompt if that leaves the prompt [`MIN_PROMPT_WIDTH`], and otherwise on a row of its own
     /// under it, with the prompt as wide as the Session View.
     ///
     /// Both arrangements put the prompt in the same place in the tree, the first child of a row
-    /// that is the first child of a column, with the buttons or an empty space around it. So
-    /// the prompt keeps its keyboard, its cursor and nvim's measured width as a Session View
-    /// grows and shrinks across the line (ADR-0014).
-    fn arranged<'a>(&'a self, prompt: &PromptRow<'a>, width: f32) -> Element<'a, Message> {
+    /// that is the first child of a column, with the button or an empty space around it. So the
+    /// prompt keeps its keyboard, its cursor and nvim's measured width as a Session View grows
+    /// and shrinks across the line (ADR-0014).
+    fn arranged<'a>(prompt: &PromptRow<'a>, width: f32) -> Element<'a, Message> {
         let field = prompt
             .prompt
             .view(Part::Prompt.id(prompt.panel), prompt.placeholder);
-        let buttons = self.buttons(prompt.session);
+        let buttons: Element<'_, Message> = button(SEND).on_press(Message::Submit).into();
         let (beside, below, gaps) = if width < MIN_PROMPT_WIDTH + buttons_width() {
             (space().into(), buttons, (0.0, SPACING))
         } else {
@@ -1069,18 +1064,15 @@ impl Window {
             .into()
     }
 
-    /// Draws the Send, Interrupt and Rebuild buttons side by side. Interrupt and Rebuild act on
-    /// `session`, the Session the Session View shows, which an Empty Session View has none of
-    /// yet, so it cannot be rebuilt and has only a drain to interrupt.
-    fn buttons(&self, session: Option<&TrackedSession>) -> Element<'_, Message> {
-        let send = button(SEND).on_press(Message::Submit);
+    /// Returns whether the Interrupt and Rebuild buttons in a Session View's bar act. Interrupt
+    /// and Rebuild act on `session`, the Session the Session View shows, which an Empty Session
+    /// View has none of yet, so it cannot be rebuilt and has only a drain to interrupt.
+    fn bar_actions(&self, session: Option<&TrackedSession>) -> menu::Actions {
         let draining = self.harness.phase().is_draining();
-        let interruptible = session.is_some_and(|view| view.state().in_turn()) || draining;
-        let interrupt =
-            button(INTERRUPT).on_press_maybe(interruptible.then_some(Message::Interrupt));
-        let rebuildable = session.is_some() && !draining;
-        let rebuild = button(REBUILD).on_press_maybe(rebuildable.then_some(Message::Rebuild));
-        row![send, interrupt, rebuild].spacing(SPACING).into()
+        menu::Actions {
+            interruptible: session.is_some_and(|view| view.state().in_turn()) || draining,
+            rebuildable: session.is_some() && !draining,
+        }
     }
 
     /// Returns the window's title, which gives the Session Name of the Session on screen, or
@@ -1748,7 +1740,7 @@ impl<'a> Happened<'a> {
     }
 }
 
-/// The prompt that a Session View draws under its transcript, and what its buttons act on.
+/// The prompt that a Session View draws under its transcript, and its Send button.
 struct PromptRow<'a> {
     /// Where the person types.
     prompt: &'a Input,
@@ -1756,19 +1748,15 @@ struct PromptRow<'a> {
     panel: PanelId,
     /// What the plain prompt shows while it is empty.
     placeholder: &'static str,
-    /// The Session the buttons act on, which an Empty Session View has none of yet.
-    session: Option<&'a TrackedSession>,
 }
 
-/// Returns how much of a row the Send, Interrupt and Rebuild buttons take beside the prompt, in
-/// logical pixels, with the gaps between them and before them. It is measured from their
-/// words once, the first time it is asked for.
+/// Returns how much of a row the Send button takes beside the prompt, in logical pixels, with
+/// the gap before it. It is measured from the word once, the first time it is asked for.
 fn buttons_width() -> f32 {
     static WIDTH: OnceLock<f32> = OnceLock::new();
     *WIDTH.get_or_init(|| {
         let padding = button::DEFAULT_PADDING.x();
-        let widths = [SEND, INTERRUPT, REBUILD].map(|label| text_width(label) + padding + SPACING);
-        widths.iter().sum()
+        text_width(SEND) + padding + SPACING
     })
 }
 

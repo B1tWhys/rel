@@ -1,10 +1,11 @@
-//! The bar across the top of every Content Panel and the menu that hangs from it (ADR-0014).
+//! The bar across the top of every Content Panel and the menus that hang from it (ADR-0014).
 //!
 //! Every bar starts with the dropdown that changes the Content Panel to another Panel Type in
 //! place. A Session View's bar goes on with the Session menu, which holds what the person can do
-//! to the Session on screen besides talking to it: start another, rename it, archive it, and
-//! move it to another Connection. A Sessions List's bar goes on with a button that opens an Empty
-//! Session View. One part of a Content Panel's menu is open at a time.
+//! to the Session on screen besides talking to it: start another, rename it, and archive it, and
+//! a Connection dropdown that moves it to another Connection. Then come the Interrupt and
+//! Rebuild buttons. A Sessions List's bar goes on with a button that opens an Empty Session
+//! View. One menu is open at a time.
 
 use iced::alignment::Vertical;
 use iced::widget::{
@@ -24,20 +25,10 @@ const WIDTH: f32 = 240.0;
 /// up whether or not they have one.
 const MARK_WIDTH: f32 = 18.0;
 
-/// Which part of a Content Panel's menu is open. A Sessions List opens only the list of Panel
-/// Types.
+/// Which menu of a Content Panel is open. A Sessions List opens only the list of Panel Types.
 ///
-/// ```text
-///              PanelTypes                Toggle
-///  PanelTypes <----------> Closed <------------> Session, Connections or Renaming
-///     |   ^                                             ^          |
-///     |   |                                             |          |
-///     `---|------------------ Toggle -------------------'          |
-///         `------------------ PanelTypes --------------------------'
-///
-///  Close goes back to Closed from any part. Connections and Rename move between the parts
-///  of the Session menu.
-/// ```
+/// The Panel Types, Session and Connection menus each open from closed and give way to one
+/// another. Renaming is a part of the Session menu. Close goes back to Closed from any part.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Menu {
     /// Nothing is open, and only the bar shows.
@@ -47,23 +38,23 @@ pub enum Menu {
     PanelTypes,
     /// The Session menu is open.
     Session,
-    /// The Session menu is open with its list of Connections beside it.
+    /// The list of Connections is open, to change the one the Session runs on.
     Connections,
     /// The Session menu is open, with a field in place of Rename holding the name typed so far.
     Renaming(String),
 }
 
-/// Something the person did to the menu itself, rather than through it.
+/// Something the person did to a menu itself, rather than through it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuEvent {
     /// Opens the Session menu, or closes it if it is open.
     Toggle,
     /// Opens the list of Panel Types, or closes it if it is open.
     PanelTypes,
+    /// Opens the list of Connections, or closes it if it is open.
+    Connections,
     /// Closes the menu, as a click outside it does.
     Close,
-    /// Shows the list of Connections beside the Session menu, or hides it.
-    Connections,
     /// Turns Rename into a field to type the new name in.
     Rename,
     /// The person changed the name in the field to this.
@@ -76,10 +67,12 @@ impl Menu {
     #[must_use]
     pub fn after(self, event: MenuEvent, name: impl FnOnce() -> String) -> Self {
         match (event, self) {
-            (MenuEvent::Toggle, Self::Closed | Self::PanelTypes)
-            | (MenuEvent::Connections, Self::Connections) => Self::Session,
+            (MenuEvent::Toggle, Self::Closed | Self::PanelTypes | Self::Connections) => {
+                Self::Session
+            }
             (MenuEvent::Toggle | MenuEvent::Close, _)
-            | (MenuEvent::PanelTypes, Self::PanelTypes) => Self::Closed,
+            | (MenuEvent::PanelTypes, Self::PanelTypes)
+            | (MenuEvent::Connections, Self::Connections) => Self::Closed,
             (MenuEvent::PanelTypes, _) => Self::PanelTypes,
             (MenuEvent::Connections, _) => Self::Connections,
             (MenuEvent::Rename, _) => Self::Renaming(name()),
@@ -88,13 +81,18 @@ impl Menu {
         }
     }
 
-    /// Returns whether a part of the Session menu is open, which only a Session View has.
+    /// Returns whether a part of the Session menu is open.
     pub fn session_open(&self) -> bool {
+        matches!(self, Self::Session | Self::Renaming(_))
+    }
+
+    /// Returns whether this menu can only open in a Session View, which a Sessions List is not.
+    pub fn needs_view(&self) -> bool {
         matches!(self, Self::Session | Self::Connections | Self::Renaming(_))
     }
 }
 
-/// What the menu offers for the Session on screen, or for an Empty Session View, which has no
+/// What the menus offer for the Session on screen, or for an Empty Session View, which has no
 /// Session to archive or rename yet.
 pub struct Offer<'a> {
     /// Whether the Session can be archived now, which it cannot while a Turn runs.
@@ -110,21 +108,43 @@ pub struct Offer<'a> {
     pub rename: Id,
 }
 
+/// Whether the buttons at the right end of a Session View's bar act, which the window decides
+/// from the Session's state and the Running Harness.
+pub struct Actions {
+    /// Whether Interrupt can do anything now.
+    pub interruptible: bool,
+    /// Whether Rebuild can do anything now.
+    pub rebuildable: bool,
+}
+
 /// Draws the bar across the top of a Session View, with `menu` open in it: the Panel Type
 /// dropdown, the button that opens the Session menu, drawn as pressed while that menu is open,
-/// and `current`, the Connection the Session runs on.
-pub fn session_bar<'a>(menu: &Menu, current: Option<&'a str>) -> Element<'a, Message> {
+/// the Connection dropdown named after `current`, and the Interrupt and Rebuild buttons.
+pub fn session_bar<'a>(
+    menu: &Menu,
+    current: Option<&'a str>,
+    actions: &Actions,
+) -> Element<'a, Message> {
     let toggle = opener(
         "Session",
         menu.session_open(),
         Message::Menu(MenuEvent::Toggle),
     );
-    let connection = current.map(|name| text(format!("Connection: {name}")));
+    let connection = opener(
+        current.unwrap_or("Connection"),
+        *menu == Menu::Connections,
+        Message::Menu(MenuEvent::Connections),
+    );
+    let interrupt =
+        button("Interrupt").on_press_maybe(actions.interruptible.then_some(Message::Interrupt));
+    let rebuild = button("Rebuild").on_press_maybe(actions.rebuildable.then_some(Message::Rebuild));
+    let buttons = row![interrupt, rebuild].spacing(SPACING / 2.0);
     bar(row![
         type_button(PanelType::SessionView, menu),
         toggle,
+        connection,
         space::horizontal(),
-        connection
+        buttons,
     ])
 }
 
@@ -171,17 +191,16 @@ fn opener(label: &str, open: bool, message: Message) -> Element<'_, Message> {
     button(label).style(style).on_press(message).into()
 }
 
-/// Draws whatever part of a Session View's menu is open, to hang from the bar over the
-/// transcript. While the menu is closed, it is empty space, which keeps its place in the window.
+/// Draws whatever menu of a Session View is open, to hang from the bar over the transcript.
+/// While no menu is open, it is empty space, which keeps its place in the window.
 pub fn dropdown<'a>(menu: &'a Menu, offer: &Offer<'_>) -> Element<'a, Message> {
-    let session = match menu {
-        Menu::Closed => return space().into(),
-        Menu::PanelTypes => return panel_types(PanelType::SessionView),
-        Menu::Session | Menu::Connections => session_menu(offer, None),
+    match menu {
+        Menu::Closed => space().into(),
+        Menu::PanelTypes => panel_types(PanelType::SessionView),
+        Menu::Session => session_menu(offer, None),
+        Menu::Connections => connections(offer),
         Menu::Renaming(name) => session_menu(offer, Some(name)),
-    };
-    let connections = (*menu == Menu::Connections).then(|| connections(offer));
-    row![session, connections].spacing(SPACING).into()
+    }
 }
 
 /// Draws whatever part of a Sessions List's menu is open, to hang from the bar over the list:
@@ -235,12 +254,12 @@ fn session_menu<'a>(offer: &Offer<'_>, renaming: Option<&'a String>) -> Element<
         item("New in main checkout", Some(Message::NewMainSession)),
         rename,
         item("Archive", archive),
-        item("Connection >", Some(Message::Menu(MenuEvent::Connections))),
     ];
     panel(items)
 }
 
-/// Draws the list of Connections, with a check mark on the one the Session runs on.
+/// Draws the Connection dropdown's list of Connections, with a check mark on the one the Session
+/// runs on.
 fn connections(offer: &Offer<'_>) -> Element<'static, Message> {
     if offer.connections.is_empty() {
         return panel(column![text("No Connections").style(theme::muted)]);
@@ -286,14 +305,15 @@ mod tests {
         assert_eq!(after([MenuEvent::Toggle]), Menu::Session);
         assert_eq!(after([MenuEvent::Toggle, MenuEvent::Toggle]), Menu::Closed);
         assert_eq!(after([MenuEvent::Toggle, MenuEvent::Close]), Menu::Closed);
-        let listed = [MenuEvent::Toggle, MenuEvent::Connections];
-        assert_eq!(after(listed.clone()), Menu::Connections);
-        let hidden = listed.into_iter().chain([MenuEvent::Connections]);
-        assert_eq!(after(hidden), Menu::Session);
+        assert_eq!(after([MenuEvent::Connections]), Menu::Connections);
+        assert_eq!(
+            after([MenuEvent::Connections, MenuEvent::Connections]),
+            Menu::Closed
+        );
     }
 
     #[test]
-    fn the_list_of_panel_types_opens_closes_and_gives_way_to_the_session_menu() {
+    fn the_list_of_panel_types_opens_closes_and_gives_way_to_the_other_menus() {
         assert_eq!(after([MenuEvent::PanelTypes]), Menu::PanelTypes);
         let twice = [MenuEvent::PanelTypes, MenuEvent::PanelTypes];
         assert_eq!(after(twice), Menu::Closed);
@@ -301,6 +321,8 @@ mod tests {
         assert_eq!(after(closed), Menu::Closed);
         let session = [MenuEvent::PanelTypes, MenuEvent::Toggle];
         assert_eq!(after(session), Menu::Session);
+        let connections = [MenuEvent::PanelTypes, MenuEvent::Connections];
+        assert_eq!(after(connections), Menu::Connections);
         let back = [
             MenuEvent::Toggle,
             MenuEvent::Connections,
@@ -345,9 +367,18 @@ mod tests {
 
     #[test]
     fn only_the_session_menu_counts_as_the_session_menu_open() {
-        let open = [Menu::Session, Menu::Connections, Menu::Renaming("x".into())];
+        let open = [Menu::Session, Menu::Renaming("x".into())];
         assert!(open.iter().all(Menu::session_open));
-        assert!(!Menu::Closed.session_open() && !Menu::PanelTypes.session_open());
+        let closed = [Menu::Closed, Menu::PanelTypes, Menu::Connections];
+        assert!(closed.iter().all(|menu| !menu.session_open()));
+    }
+
+    #[test]
+    fn the_session_connection_and_renaming_menus_need_a_session_view() {
+        let needed = [Menu::Session, Menu::Connections, Menu::Renaming("x".into())];
+        assert!(needed.iter().all(Menu::needs_view));
+        let not_needed = [Menu::Closed, Menu::PanelTypes];
+        assert!(not_needed.iter().all(|menu| !menu.needs_view()));
     }
 
     #[test]

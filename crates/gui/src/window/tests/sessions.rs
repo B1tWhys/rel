@@ -599,19 +599,14 @@ async fn a_click_outside_the_open_menu_closes_it() {
 #[tokio::test]
 async fn a_connection_chosen_from_the_menu_shows_in_the_bar_and_says_when_it_applies() {
     let (_dir, mut window) = window(vec![]);
-    assert!(
-        simulator(window.view())
-            .find("Connection: anthropic")
-            .is_ok()
-    );
+    assert!(simulator(window.view()).find("anthropic").is_ok());
 
-    click(&mut window, "Session");
-    click(&mut window, "Connection >");
+    click(&mut window, "anthropic");
     click(&mut window, "openai");
 
     let switched = notice("runs on openai from the next Turn");
     assert_eq!(blocks(&window).last(), Some(&switched));
-    assert!(simulator(window.view()).find("Connection: openai").is_ok());
+    assert!(simulator(window.view()).find("openai").is_ok());
     assert_eq!(*window.open_menu(), Menu::Closed);
 }
 
