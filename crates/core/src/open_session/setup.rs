@@ -14,7 +14,7 @@ use crate::agent::{Agent, AgentConfig};
 use crate::commands::{self, Skill};
 use crate::connection::{
     self, Config, ConfigError, Connection, ConnectionError, Connections, MissingSecret, Provider,
-    ProviderError, SystemKeyring, resolve_secret,
+    ProviderError, SystemKeyring, resolve_secret, resolve_secret_without_env,
 };
 use crate::protocol::ReportSender;
 use crate::session::{
@@ -90,6 +90,10 @@ pub enum Start<'a> {
     Resume(&'a str),
     /// A new Session in this place.
     New(Place),
+    /// A new Scratch Session.
+    NewScratch,
+    /// The Scratch Session with this id, or the newest one for [`LATEST`], archived or not.
+    ResumeScratch(&'a str),
 }
 
 /// The Connection a run was asked to use, as with `--connection`. It applies to the first
@@ -117,7 +121,7 @@ impl AskedConnection {
     /// [`prepare`]. Missing leaves the Session on the one it chose.
     pub fn for_opening(&mut self, start: Start<'_>) -> Option<&str> {
         let first = !std::mem::replace(&mut self.opened, true);
-        let applies = first || matches!(start, Start::New(_));
+        let applies = first || matches!(start, Start::New(_) | Start::NewScratch);
         self.name.as_deref().filter(|_| applies)
     }
 }
@@ -137,18 +141,23 @@ struct OpenedLog {
 /// Opens the log of the Session that `start` asks for.
 fn open_session(directory: &Path, start: Start<'_>) -> Result<OpenedLog, SetupError> {
     match start {
-        Start::New(place) => {
-            let path = session::new_session_path(directory);
-            let log = SessionLog::create(&path)?;
-            Ok(OpenedLog {
-                path,
-                log,
-                entries: Vec::new(),
-                wants_worktree: place == Place::Worktree,
-            })
-        }
-        Start::Resume(wanted) => resume_session(directory, wanted),
+        Start::New(place) => new_session(directory, place == Place::Worktree),
+        Start::NewScratch => new_session(directory, false),
+        Start::Resume(wanted) | Start::ResumeScratch(wanted) => resume_session(directory, wanted),
     }
+}
+
+/// Creates a new Session in `directory`, which wants a worktree exactly when `wants_worktree`
+/// does.
+fn new_session(directory: &Path, wants_worktree: bool) -> Result<OpenedLog, SetupError> {
+    let path = session::new_session_path(directory);
+    let log = SessionLog::create(&path)?;
+    Ok(OpenedLog {
+        path,
+        log,
+        entries: Vec::new(),
+        wants_worktree,
+    })
 }
 
 /// Opens the log of an existing Session, bringing it back first if it was archived.
@@ -197,6 +206,11 @@ pub struct Run {
     pub naming: Option<Naming>,
     /// The Connections the Session can switch between, with the one it runs on now.
     pub connections: Connections,
+    /// Whether this is a Scratch Session, which belongs to no project and gives the model no
+    /// tools.
+    pub scratch: bool,
+    /// Whether the Session may Rebuild.
+    pub rebuildable: bool,
 }
 
 /// Where a Session turned out to work.
@@ -261,49 +275,54 @@ pub fn prepare(
     if let Some(asked) = connection {
         config.connection(Some(asked))?;
     }
-    let main = main_checkout(directory)?;
-    let session = open_session(&project_sessions(&main)?, start)?;
+    let scratch = matches!(start, Start::NewScratch | Start::ResumeScratch(_));
+    let main = (!scratch).then(|| main_checkout(directory)).transpose()?;
+    let sessions = match &main {
+        Some(main) => project_sessions(main)?,
+        None => scratch_sessions_directory()?,
+    };
+    let session = open_session(&sessions, start)?;
+    if scratch {
+        SessionMetadata::update(&session.path, |metadata| metadata.rebuildable = Some(false))?;
+    }
     let chosen = chosen_connection(&config, connection, &session.path)?;
     let connection = config.connection(Some(&chosen.name))?;
-    let backend = Backend {
-        connection,
-        model: model.unwrap_or_else(|| config.model(connection)).to_owned(),
-        main: &main,
-        secrets: config
-            .connections
-            .values()
-            .map(|c| c.secret.clone())
-            .collect(),
-    };
+    let model = model.unwrap_or_else(|| config.model(connection)).to_owned();
     let name_model = config.name_model(connection).to_owned();
     let id = session::session_id(&session.path);
-    let place = workplace(&main, &id, session.wants_worktree);
-    let installed = installed_skills(place.worktree.as_deref().unwrap_or(&main), directory);
-    let listing = SkillListing::new(&offered_skills(&installed), connection.context_limit);
-    let configured = agent_config()
-        .backend(&backend)
-        .id(&id)
-        .place(&place)
-        .approver(approver(&id))
-        .maybe_asker(asker(&id))
-        .reports(reports(&id))
-        .containers(containers)
-        .tools(tools)
-        .skills(&installed)
-        .listing(&listing)
-        .call()?;
+    let Readied {
+        configured,
+        installed,
+        listing,
+        place,
+    } = readied(ReadiedInput {
+        config: &config,
+        connection,
+        model: &model,
+        id: &id,
+        main: main.as_deref(),
+        directory,
+        wants_worktree: session.wants_worktree,
+        approver: approver(&id),
+        asker: asker(&id),
+        reports: reports(&id),
+        containers,
+        tools,
+    })?;
     let naming = wants_name(&session).then(|| {
         let naming = Naming::new(configured.namer, name_model, session.path.clone());
-        match place.worktree {
-            Some(_) => naming.with_branch(main.clone()),
-            None => naming,
+        match (&place.worktree, &main) {
+            (Some(_), Some(main)) => naming.with_branch(main.clone()),
+            _ => naming,
         }
     });
+    let rebuildable =
+        SessionMetadata::read(&session.path).map_or(true, |metadata| metadata.can_rebuild());
     let connections = Connections::builder()
         .config(config.clone())
         .current(chosen.name)
         .log(session.path.clone())
-        .main(main)
+        .maybe_main(main)
         .keyring(Arc::new(SystemKeyring))
         .build();
     Ok(Run {
@@ -315,6 +334,8 @@ pub fn prepare(
         skills: installed,
         naming,
         connections,
+        scratch,
+        rebuildable,
     })
 }
 
@@ -388,6 +409,14 @@ pub fn sessions_directory(directory: &Path) -> Result<PathBuf, SetupError> {
     project_sessions(&main_checkout(directory)?)
 }
 
+/// Returns where Scratch Sessions are stored, independent of any project.
+///
+/// # Errors
+/// Fails if the user data directory is unknown.
+pub fn scratch_sessions_directory() -> Result<PathBuf, SetupError> {
+    Ok(app_dir(dirs::data_dir())?.join("scratch"))
+}
+
 /// Describes the stored Sessions of the project whose main checkout is `main` that are worth
 /// listing, with the Sessions stored in `directory`: those with something in them, those the
 /// person named, and blank ones with a worktree, which would otherwise be left behind unnoticed.
@@ -416,6 +445,23 @@ pub fn starting_session<'a>(resume: Option<&'a str>, stored: &'a [SessionSummary
     resume
         .or(unused)
         .map_or(Start::New(Place::Worktree), Start::Resume)
+}
+
+/// Picks the Scratch Session to show first: the one `resume` names, or else the newest blank
+/// Scratch Session, or else a new one. Reusing a blank one stops `/scratch` from piling up
+/// Scratch Sessions.
+#[must_use]
+pub fn starting_scratch_session<'a>(
+    resume: Option<&'a str>,
+    stored: &'a [SessionSummary],
+) -> Start<'a> {
+    let unused = stored
+        .iter()
+        .find(|summary| summary.first_prompt.is_none() && summary.name.is_none())
+        .and_then(|summary| summary.path.file_stem()?.to_str());
+    resume
+        .or(unused)
+        .map_or(Start::NewScratch, Start::ResumeScratch)
 }
 
 /// Returns where the Sessions of the project at `root` are stored.
@@ -454,6 +500,13 @@ struct Backend<'a> {
 pub fn installed_skills(root: &Path, directory: &Path) -> Vec<Skill> {
     let home = dirs::home_dir();
     commands::discover_skills(&commands::skill_locations(root, directory, home.as_deref()))
+}
+
+/// Finds the person's own Skills, for a Session with no project.
+#[must_use]
+pub fn personal_skills() -> Vec<Skill> {
+    let home = dirs::home_dir();
+    commands::discover_skills(&commands::personal_skill_locations(home.as_deref()))
 }
 
 /// Returns the ones among `installed` that the model may load on its own.
@@ -541,6 +594,137 @@ fn agent_config(
             tools,
             context_limit: connection.context_limit,
         },
+    })
+}
+
+/// Decides what a Scratch Session's agent and naming model run on. A Scratch Session has no
+/// project, so its Connection's secret never comes from a `.env` file, and it gets no tools.
+fn scratch_configured(
+    connection: &Connection,
+    model: &str,
+    id: &str,
+) -> Result<Configured, SetupError> {
+    SystemKeyring::connect();
+    let secret = resolve_secret_without_env(&connection.secret, &SystemKeyring)?;
+    let opened = connection::open_connection(connection, secret)?;
+    let home = dirs::home_dir();
+    let claude = commands::claude_directory(home.as_deref(), |name| std::env::var_os(name));
+    let system = session::scratch_prompt(claude.as_deref());
+    let session_info = Arc::new(Mutex::new(SessionInfo {
+        session_id: id.to_owned(),
+        model: model.to_owned(),
+        effort: Some(connection.effort),
+    }));
+    Ok(Configured {
+        namer: opened.namer,
+        agent: AgentConfig {
+            provider: opened.provider,
+            model: model.to_owned(),
+            system,
+            tools: ToolBox::new(Vec::new(), session_info),
+            context_limit: connection.context_limit,
+        },
+    })
+}
+
+/// What [`readied`] settles for a Session, before its naming and Connections are added.
+struct Readied {
+    /// What the agent and the model that names the Session run on.
+    configured: Configured,
+    /// Every Skill installed for the Session, which the person can run by name.
+    installed: Vec<Skill>,
+    /// How the system prompt lists the Skills the model may load on its own.
+    listing: SkillListing,
+    /// Where the Session works, and what to tell the person about it.
+    place: Workplace,
+}
+
+/// The facts [`readied`] needs, which have too many pieces to pass one by one.
+struct ReadiedInput<'a> {
+    /// The user's settings, which name every Connection.
+    config: &'a Config,
+    /// The Connection the Session runs on.
+    connection: &'a Connection,
+    /// The identifier of the model to request.
+    model: &'a str,
+    /// The id of the Session.
+    id: &'a str,
+    /// The project's main checkout. Missing for a Scratch Session.
+    main: Option<&'a Path>,
+    /// The directory the person started in, inside the project.
+    directory: &'a Path,
+    /// Whether the Session should get a worktree if it has none.
+    wants_worktree: bool,
+    /// Who decides on shell commands that would run on the host.
+    approver: Arc<dyn Approver>,
+    /// Who answers the model's Questions, if anyone does.
+    asker: Option<Arc<dyn Asker>>,
+    /// Where the Session's tools report things for the interface to act on.
+    reports: ReportSender,
+    /// The runtime for the Session's Sandbox.
+    containers: Arc<Containers>,
+    /// Makes the tools the model may use in the Session.
+    tools: &'a ToolFactory,
+}
+
+/// Readies a Session's agent configuration, Skills, Skill listing and Workplace. A project
+/// Session works in its checkout; a Scratch Session has no checkout and no tools.
+fn readied(input: ReadiedInput<'_>) -> Result<Readied, SetupError> {
+    let ReadiedInput {
+        config,
+        connection,
+        model,
+        id,
+        main,
+        directory,
+        wants_worktree,
+        approver,
+        asker,
+        reports,
+        containers,
+        tools,
+    } = input;
+    let Some(main) = main else {
+        return Ok(Readied {
+            configured: scratch_configured(connection, model, id)?,
+            installed: personal_skills(),
+            listing: SkillListing::new(&[], connection.context_limit),
+            place: Workplace {
+                worktree: None,
+                notice: None,
+            },
+        });
+    };
+    let place = workplace(main, id, wants_worktree);
+    let installed = installed_skills(place.worktree.as_deref().unwrap_or(main), directory);
+    let listing = SkillListing::new(&offered_skills(&installed), connection.context_limit);
+    let backend = Backend {
+        connection,
+        model: model.to_owned(),
+        main,
+        secrets: config
+            .connections
+            .values()
+            .map(|c| c.secret.clone())
+            .collect(),
+    };
+    let configured = agent_config()
+        .backend(&backend)
+        .id(id)
+        .place(&place)
+        .approver(approver)
+        .maybe_asker(asker)
+        .reports(reports)
+        .containers(containers)
+        .tools(tools)
+        .skills(&installed)
+        .listing(&listing)
+        .call()?;
+    Ok(Readied {
+        configured,
+        installed,
+        listing,
+        place,
     })
 }
 
@@ -646,6 +830,7 @@ mod tests {
             name: None,
             modified: std::time::UNIX_EPOCH,
             parked: false,
+            scratch: false,
         }
     }
 
@@ -662,6 +847,22 @@ mod tests {
         let mut named = summary("3", None);
         named.name = Some("for later".into());
         assert_eq!(starting_session(None, &[named]), fresh);
+    }
+
+    #[test]
+    fn scratch_sessions_reuse_the_newest_blank_one_or_start_new() {
+        let stored = [summary("1", Some("hello")), summary("2", None)];
+        let spoken = &stored[..1];
+
+        assert_eq!(
+            starting_scratch_session(None, &stored),
+            Start::ResumeScratch("2")
+        );
+        assert_eq!(starting_scratch_session(None, spoken), Start::NewScratch);
+        assert_eq!(
+            starting_scratch_session(Some("1"), &stored),
+            Start::ResumeScratch("1")
+        );
     }
 
     #[test]

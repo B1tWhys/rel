@@ -85,6 +85,8 @@ pub struct Row {
     pub activity: Activity,
     /// How long the Session has been waiting for the person, if it is.
     pub waiting: Option<Duration>,
+    /// Whether this is a Scratch Session, whose row is drawn on a different background.
+    pub scratch: bool,
 }
 
 impl Row {
@@ -105,10 +107,14 @@ impl Row {
             "",
             gap = gap.max(1),
         );
-        Line::from(vec![
-            Span::styled(cursor, theme::MARKER),
-            Span::styled(text, self.activity.style()),
-        ])
+        let background = if self.scratch {
+            theme::SCRATCH
+        } else {
+            Style::new()
+        };
+        let marker = theme::MARKER.patch(background);
+        let body = self.activity.style().patch(background);
+        Line::from(vec![Span::styled(cursor, marker), Span::styled(text, body)])
     }
 }
 
@@ -238,6 +244,7 @@ mod tests {
             name: name.into(),
             activity,
             waiting: None,
+            scratch: false,
         }
     }
 
@@ -306,6 +313,14 @@ mod tests {
         assert_eq!(sidebar.session_at(5, 0), None);
         assert_eq!(sidebar.session_at(5, 3), None);
         assert_eq!(sidebar.session_at(WIDTH, 1), None);
+    }
+
+    #[test]
+    fn a_scratch_row_is_drawn_on_a_different_background() {
+        let mut row = row("1", "x", Activity::Idle);
+        row.scratch = true;
+        let line = row.line(false, WIDTH as usize);
+        assert!(line.spans.iter().all(|span| span.style.bg.is_some()));
     }
 
     #[test]

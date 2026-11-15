@@ -8,7 +8,7 @@ use bon::bon;
 
 use crate::connection::{
     Config, ConfigError, Connection, Effort, MissingSecret, Provider, ProviderError, SecretStore,
-    resolve_secret,
+    resolve_secret, resolve_secret_without_env,
 };
 use crate::session::SessionMetadata;
 
@@ -49,8 +49,9 @@ pub struct Connections {
     current: String,
     /// Where the Session is stored, beside which its choice of Connection is kept.
     log: PathBuf,
-    /// The main checkout, where a `.env` file holding a secret would be.
-    main: PathBuf,
+    /// The main checkout, where a `.env` file holding a secret would be. Missing for a Session
+    /// with no project, which never reads a `.env` file.
+    main: Option<PathBuf>,
     /// Where secrets are looked up before the environment and the `.env` file.
     keyring: Arc<dyn SecretStore + Send + Sync>,
 }
@@ -101,8 +102,9 @@ impl Connections {
         current: String,
         /// Where the Session is stored.
         log: PathBuf,
-        /// The project's main checkout, where a `.env` file holding a secret would be.
-        main: PathBuf,
+        /// The project's main checkout, where a `.env` file holding a secret would be. Missing
+        /// for a Session with no project, which never reads a `.env` file.
+        main: Option<PathBuf>,
         /// Where secrets are looked up before the environment and the `.env` file.
         keyring: Arc<dyn SecretStore + Send + Sync>,
     ) -> Self {
@@ -143,7 +145,10 @@ impl Connections {
             return Ok(None);
         }
         let connection = self.config.connection(Some(name))?;
-        let secret = resolve_secret(&connection.secret, self.keyring.as_ref(), &self.main)?;
+        let secret = match &self.main {
+            Some(main) => resolve_secret(&connection.secret, self.keyring.as_ref(), main)?,
+            None => resolve_secret_without_env(&connection.secret, self.keyring.as_ref())?,
+        };
         let opened = open_connection(connection, secret)?;
         let switch = Switch {
             service: ModelService {

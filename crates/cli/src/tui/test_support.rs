@@ -146,6 +146,8 @@ pub fn opened(path: &Path, provider: Arc<dyn Provider>, events: &EventSender) ->
         }]),
         naming: None,
         connections: connections(path),
+        scratch: false,
+        rebuildable: true,
     }
 }
 

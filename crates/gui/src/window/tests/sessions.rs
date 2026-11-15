@@ -83,6 +83,7 @@ pub(super) fn summary(dir: &Path, id: &str, age: u64) -> SessionSummary {
         name: None,
         modified: SystemTime::now() - Duration::from_secs(age),
         parked: false,
+        scratch: false,
     }
 }
 

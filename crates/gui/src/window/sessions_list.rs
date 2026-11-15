@@ -80,6 +80,8 @@ pub struct Row {
     pub activity: Activity,
     /// How long the Session has been waiting for the person, if it is.
     pub waiting: Option<Duration>,
+    /// Whether this is a Scratch Session, whose row is drawn on a different background.
+    pub scratch: bool,
 }
 
 impl Row {
@@ -104,7 +106,7 @@ impl Row {
         ]
         .spacing(SPACING)
         .align_y(Vertical::Center);
-        let drawn = style(on_screen, self.activity);
+        let drawn = style(on_screen, self.activity, self.scratch);
         let row = button(label).width(Fill).on_press(Message::Show(self.id));
         if cursor {
             row.style(move |theme, status| theme::under_cursor(&drawn(theme, status)))
@@ -123,11 +125,13 @@ pub type Style = fn(&Theme, button::Status) -> button::Style;
 
 /// Returns how a button for a Session doing `activity` is drawn, as a Sessions List row and a
 /// tab are: in the theme's main color if `chosen`, as the Session on screen or the tab on show
-/// is, and otherwise as a warning if the Session needs the person, or quietly if not.
-pub fn style(chosen: bool, activity: Activity) -> Style {
+/// is, and otherwise as a warning if the Session needs the person, on a different background if
+/// it is a Scratch Session, or quietly if not.
+pub fn style(chosen: bool, activity: Activity, scratch: bool) -> Style {
     match (chosen, activity) {
         (true, _) => button::primary,
         (false, Activity::Blocked | Activity::Failed) => button::danger,
+        (false, _) if scratch => theme::scratch,
         (false, _) => theme::quiet,
     }
 }
@@ -268,6 +272,7 @@ mod tests {
             name: "x".into(),
             activity: Activity::Idle,
             waiting: Some(Duration::from_secs(90)),
+            scratch: false,
         };
         assert_eq!(row.status(), "idle 1m");
         row.activity = Activity::Working;

@@ -592,6 +592,7 @@ fn every_refusal_is_worded() {
             },
             "could not read the Skill docs: gone",
         ),
+        (Refusal::CannotRebuild, "this Session cannot Rebuild"),
     ];
     for (refusal, words) in worded {
         assert_eq!(refusal_text(&refusal), words);

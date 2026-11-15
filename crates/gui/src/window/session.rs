@@ -79,6 +79,10 @@ pub struct TrackedSession {
     /// person scrolls back, and starts again when they scroll to the end, start a Turn or come
     /// back to the Session.
     following: bool,
+    /// Whether this is a Scratch Session.
+    scratch: bool,
+    /// Whether the Session may Rebuild.
+    rebuildable: bool,
 }
 
 impl TrackedSession {
@@ -87,6 +91,7 @@ impl TrackedSession {
         let mut view = Self::blank(summary.path, summary.modified);
         view.first_prompt = summary.first_prompt;
         view.name = summary.name;
+        view.scratch = summary.scratch;
         if summary.parked {
             view.stored = SessionState::Parked;
         }
@@ -119,6 +124,8 @@ impl TrackedSession {
             approvals: VecDeque::new(),
             asked: VecDeque::new(),
             following: true,
+            scratch: false,
+            rebuildable: true,
         }
     }
 
@@ -143,12 +150,15 @@ impl TrackedSession {
         }
         self.prompt.offer(self.runnable.clone());
         let parked = session::is_parked(&run.session).unwrap_or(false);
+        self.scratch = run.scratch;
+        self.rebuildable = run.rebuildable;
         if let Ok(Some(since)) = session::put_off_since(&run.session) {
             self.waits.put_off(since);
         }
         let agent = AgentHandle::spawn(run.agent, sender.clone());
-        let controller =
-            SessionController::new(agent, run.skills, parked).with_connections(run.connections);
+        let controller = SessionController::new(agent, run.skills, parked)
+            .with_rebuildable(run.rebuildable)
+            .with_connections(run.connections);
         self.controller = Some(match run.naming {
             Some(naming) => controller.with_naming(naming, sender),
             None => controller,
@@ -198,6 +208,16 @@ impl TrackedSession {
     /// Returns whether the Session can run Turns yet.
     pub fn has_agent(&self) -> bool {
         self.controller.is_some()
+    }
+
+    /// Returns whether this is a Scratch Session.
+    pub fn scratch(&self) -> bool {
+        self.scratch
+    }
+
+    /// Returns whether the Session may Rebuild.
+    pub fn rebuildable(&self) -> bool {
+        self.rebuildable
     }
 
     /// Returns the Session's reports, once it has an agent to send them.
@@ -256,6 +276,7 @@ impl TrackedSession {
             name: self.listed_name(),
             activity: self.activity(),
             waiting: self.state().is_waiting().then(|| self.waits.waited(now)),
+            scratch: self.scratch,
         }
     }
 

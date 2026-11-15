@@ -66,6 +66,18 @@ pub struct Skill {
     pub model_invocable: bool,
 }
 
+/// Returns where the person's own Skills may be, and nothing else, for a Session that has no
+/// project.
+#[must_use]
+pub fn personal_skill_locations(home: Option<&Path>) -> Vec<Location> {
+    home.map(|home| Location {
+        directory: home.join(SKILLS_DIRECTORY),
+        scope: Scope::Personal,
+    })
+    .into_iter()
+    .collect()
+}
+
 /// Returns where the Skills of a Session working in the project at `root` may be, most specific
 /// first.
 ///

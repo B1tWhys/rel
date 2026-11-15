@@ -20,6 +20,7 @@ mod pane;
 mod test_support;
 mod theme;
 
+use std::collections::HashSet;
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -37,13 +38,16 @@ use crossterm::style::Print;
 use event::{Event, EventReceiver, EventSender, SessionSender};
 use pane::Opened;
 use sstack::agent::AgentHandle;
+use sstack::commands::Skill;
 use sstack::open_session::{
-    AskedConnection, Start, installed_skills, listed_sessions, main_checkout, prepare,
-    sessions_directory, starting_session,
+    AskedConnection, Start, installed_skills, listed_sessions, main_checkout, personal_skills,
+    prepare, scratch_sessions_directory, sessions_directory, starting_scratch_session,
+    starting_session,
 };
 use sstack::open_session::{Exit, ReportingApprover, ReportingAsker};
 use sstack::protocol::{ReportSender, SessionReport};
 use sstack::running_harness;
+use sstack::session::SessionSummary;
 use sstack::tools::{Approver, Asker};
 use sstack::workspace::{Checkout, Containers};
 use sstack::{session, workspace};
@@ -65,11 +69,14 @@ pub async fn run(args: &Args) -> Result<ExitCode> {
     let (sender, mut events) = mpsc::unbounded_channel();
     let started_in = std::env::current_dir()?;
     let main = main_checkout(&started_in)?;
+    let scratch_directory = scratch_sessions_directory()?;
     let mut sessions = LiveSessions {
         args,
         connection: AskedConnection::new(args.connection.clone()),
         events: sender.clone(),
         directory: sessions_directory(&started_in)?,
+        scratch: scratch_directory,
+        scratch_ids: HashSet::new(),
         main: main.clone(),
         started_in: started_in.clone(),
         build: None,
@@ -77,15 +84,22 @@ pub async fn run(args: &Args) -> Result<ExitCode> {
         archiver: Archiver::default(),
     };
     let archiver = sessions.archiver.clone();
-    let stored = listed_sessions(&main, &sessions.directory)?;
-    let first = sessions.open(starting_session(args.resume.as_deref(), &stored))?;
+    let mut stored = listed_sessions(&main, &sessions.directory)?;
+    let scratch_stored = session::list_scratch_sessions(&sessions.scratch)?;
+    sessions.scratch_ids.extend(
+        scratch_stored
+            .iter()
+            .map(|summary| session::session_id(&summary.path)),
+    );
+    let first = sessions.open_first(&stored, &scratch_stored)?;
+    stored.extend(scratch_stored);
     let mut app = App::builder()
         .first(first)
         .stored(stored)
         .sessions(Box::new(sessions))
         .colors(ColorDepth::detect())
         .build();
-    let found = installed_skills(&main, &started_in);
+    let found = loaded_skills(args, &main, &started_in);
     app.notice(describe::skills_loaded(&found));
     app.continue_parked();
     input::spawn(sender);
@@ -112,6 +126,11 @@ struct LiveSessions<'a> {
     started_in: PathBuf,
     /// Where the project's Sessions are stored.
     directory: PathBuf,
+    /// Where Scratch Sessions are stored.
+    scratch: PathBuf,
+    /// The ids of the Scratch Sessions this run knows, so that archive and rename reach the
+    /// right directory.
+    scratch_ids: HashSet<String>,
     /// The container runtime shared by every Session's Sandbox, so that the runtime is chosen and
     /// the image built once.
     containers: Arc<Containers>,
@@ -123,6 +142,7 @@ struct LiveSessions<'a> {
 
 impl Sessions for LiveSessions<'_> {
     fn open(&mut self, start: Start<'_>) -> Result<Opened> {
+        let scratch = matches!(start, Start::NewScratch | Start::ResumeScratch(_));
         let events = &self.events;
         let report_to = |id: &str| SessionSender::new(id, events.clone());
         let approver = |id: &str| -> Arc<dyn Approver> {
@@ -144,6 +164,9 @@ impl Sessions for LiveSessions<'_> {
             .tools(&standard)
             .call()?;
         let id = session::session_id(&run.session);
+        if scratch {
+            self.scratch_ids.insert(id.clone());
+        }
         Ok(Opened {
             agent: AgentHandle::spawn(run.agent, report_to(&id).reporter()),
             path: run.session,
@@ -157,10 +180,20 @@ impl Sessions for LiveSessions<'_> {
             skills: run.skills,
             naming: run.naming,
             connections: run.connections,
+            scratch: run.scratch,
+            rebuildable: run.rebuildable,
         })
     }
 
+    fn open_scratch(&mut self) -> Result<Opened> {
+        let stored = session::list_scratch_sessions(&self.scratch)?;
+        self.open(starting_scratch_session(None, &stored))
+    }
+
     fn check_archive(&self, id: &str) -> Result<()> {
+        if self.scratch_ids.contains(id) {
+            return Ok(());
+        }
         match workspace::unfinished_work(&self.main, id)? {
             Some(reason) => bail!("{reason}: land it, or use /archive --force"),
             None => Ok(()),
@@ -168,16 +201,30 @@ impl Sessions for LiveSessions<'_> {
     }
 
     fn archive(&mut self, id: &str) {
-        let (main, directory) = (self.main.clone(), self.directory.clone());
+        let scratch = self.scratch_ids.contains(id);
+        let (main, directory, scratch_directory) = (
+            self.main.clone(),
+            self.directory.clone(),
+            self.scratch.clone(),
+        );
         let (events, id) = (self.events.clone(), id.to_owned());
         self.archiver.start(move || {
-            let outcome = put_away(&main, &directory, &id).map_err(|error| error.to_string());
+            let outcome = if scratch {
+                session::archive_session(&scratch_directory, &id).map_err(|error| error.to_string())
+            } else {
+                put_away(&main, &directory, &id).map_err(|error| error.to_string())
+            };
             let _ = events.send(Event::Archived { id, outcome });
         });
     }
 
     fn rename(&mut self, id: &str, name: Option<&str>) -> Result<()> {
-        Ok(session::name_session(&self.directory, id, name)?)
+        let directory = if self.scratch_ids.contains(id) {
+            &self.scratch
+        } else {
+            &self.directory
+        };
+        Ok(session::name_session(directory, id, name)?)
     }
 
     fn start_build(&mut self, checkout: Checkout, id: &str) {
@@ -197,6 +244,33 @@ impl Sessions for LiveSessions<'_> {
         if let Some(build) = self.build.take() {
             build.abort();
         }
+    }
+}
+
+impl LiveSessions<'_> {
+    /// Opens the first Session of the run: a Scratch Session when `--scratch` was given, or else
+    /// the project Session the run's arguments ask for.
+    fn open_first(
+        &mut self,
+        stored: &[SessionSummary],
+        scratch_stored: &[SessionSummary],
+    ) -> Result<Opened> {
+        let start = if self.args.scratch {
+            starting_scratch_session(self.args.resume.as_deref(), scratch_stored)
+        } else {
+            starting_session(self.args.resume.as_deref(), stored)
+        };
+        self.open(start)
+    }
+}
+
+/// Returns the Skills a run tells the person about: the personal Skills of a Scratch Session, or
+/// the project's and personal Skills of a project Session.
+fn loaded_skills(args: &Args, main: &Path, started_in: &Path) -> Vec<Skill> {
+    if args.scratch {
+        personal_skills()
+    } else {
+        installed_skills(main, started_in)
     }
 }
 

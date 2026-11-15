@@ -65,6 +65,8 @@ pub struct SessionSummary {
     pub modified: SystemTime,
     /// Whether it stopped between Steps and should carry on.
     pub parked: bool,
+    /// Whether it is a Scratch Session, which belongs to no project.
+    pub scratch: bool,
 }
 
 /// Describes every Session in `sessions_dir`, except archived ones.
@@ -72,12 +74,31 @@ pub struct SessionSummary {
 /// # Errors
 /// Returns an error if the directory exists but cannot be read.
 pub fn list_sessions(sessions_dir: &Path) -> io::Result<Vec<SessionSummary>> {
+    list(sessions_dir, false)
+}
+
+/// Describes every Scratch Session in `sessions_dir`, except archived ones.
+///
+/// # Errors
+/// Returns an error if the directory exists but cannot be read.
+pub fn list_scratch_sessions(sessions_dir: &Path) -> io::Result<Vec<SessionSummary>> {
+    list(sessions_dir, true)
+}
+
+/// Describes every Session in `sessions_dir` as `scratch` says, except archived ones.
+///
+/// # Errors
+/// Returns an error if the directory exists but cannot be read.
+fn list(sessions_dir: &Path, scratch: bool) -> io::Result<Vec<SessionSummary>> {
     let paths = session_paths(sessions_dir)?;
-    Ok(paths.into_iter().filter_map(summarize).collect())
+    Ok(paths
+        .into_iter()
+        .filter_map(|path| summarize(path, scratch))
+        .collect())
 }
 
 /// Describes the Session at `path`, or returns nothing if it cannot be read.
-fn summarize(path: PathBuf) -> Option<SessionSummary> {
+fn summarize(path: PathBuf, scratch: bool) -> Option<SessionSummary> {
     let first_prompt = log::first_prompt(&path).ok()?;
     let modified = fs::metadata(&path).and_then(|file| file.modified()).ok()?;
     let parked = log::is_parked(&path).ok()?;
@@ -90,6 +111,7 @@ fn summarize(path: PathBuf) -> Option<SessionSummary> {
         name,
         modified,
         parked,
+        scratch,
     })
 }
 
@@ -232,6 +254,20 @@ mod tests {
         assert!(!listed[0].parked);
         let modified = fs::metadata(&spoken).unwrap().modified().unwrap();
         assert_eq!(listed[1].modified, modified);
+    }
+
+    #[test]
+    fn scratch_sessions_are_listed_as_scratch_and_project_ones_are_not() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(session_path(dir.path(), "1"), "").unwrap();
+
+        let projects = list_sessions(dir.path()).unwrap();
+        let scratches = list_scratch_sessions(dir.path()).unwrap();
+
+        assert_eq!(projects.len(), 1);
+        assert!(!projects[0].scratch);
+        assert_eq!(scratches.len(), 1);
+        assert!(scratches[0].scratch);
     }
 
     #[test]

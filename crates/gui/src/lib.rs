@@ -17,6 +17,7 @@ mod vim_prompt;
 mod window;
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -29,7 +30,8 @@ use reports::Reports;
 use sstack::commands::Skill;
 use sstack::open_session::{
     AskedConnection, LATEST, Start, installed_skills, listed_sessions, load_settings,
-    main_checkout, prepare, sessions_directory,
+    main_checkout, prepare, scratch_sessions_directory, sessions_directory,
+    starting_scratch_session,
 };
 use sstack::open_session::{ReportingApprover, ReportingAsker};
 use sstack::running_harness::{self, Binary};
@@ -136,6 +138,7 @@ fn ready(args: &Args) -> Result<Ready> {
     let main = main_checkout(&started_in)?;
     let settings = load_settings()?;
     let resumed = args.connection.clone().filter(|_| args.resume.is_some());
+    let scratch = scratch_sessions_directory()?;
     let mut sessions = LiveSessions {
         connection: AskedConnection::new(resumed),
         starting: StartingConnections {
@@ -145,11 +148,20 @@ fn ready(args: &Args) -> Result<Ready> {
         model: args.model.clone(),
         vim: settings.vim,
         directory: sessions_directory(&started_in)?,
+        scratch,
+        scratch_ids: HashSet::new(),
         main,
         started_in,
         containers: Arc::new(Containers::detect()),
     };
-    let stored = listed_sessions(&sessions.main, &sessions.directory)?;
+    let mut stored = listed_sessions(&sessions.main, &sessions.directory)?;
+    let scratch_stored = session::list_scratch_sessions(&sessions.scratch)?;
+    sessions.scratch_ids.extend(
+        scratch_stored
+            .iter()
+            .map(|summary| session::session_id(&summary.path)),
+    );
+    stored.extend(scratch_stored);
     let resume = args.resume.as_deref().map(Start::Resume);
     let first = resume.map(|start| sessions.open(start, None)).transpose()?;
     let layout_file = LayoutFile::in_directory(&workspace::data_directory(&sessions.main));
@@ -179,6 +191,11 @@ struct LiveSessions {
     started_in: PathBuf,
     /// Where the project's Sessions are stored.
     directory: PathBuf,
+    /// Where Scratch Sessions are stored.
+    scratch: PathBuf,
+    /// The ids of the Scratch Sessions this run knows, so that archive and rename reach the
+    /// right directory.
+    scratch_ids: HashSet<String>,
     /// The container runtime shared by every Session's Sandbox, so that the runtime is chosen and
     /// the image built once.
     containers: Arc<Containers>,
@@ -188,6 +205,7 @@ impl Sessions for LiveSessions {
     /// Readies the Session `start` asks for. Shell commands that the Sandbox cannot run are asked
     /// about in the window, and the model's Questions are put to the person there.
     fn open(&mut self, start: Start<'_>, connection: Option<&str>) -> Result<Opened> {
+        let scratch = matches!(start, Start::NewScratch | Start::ResumeScratch(_));
         let (reports, sender) = Reports::new();
         let approver = Arc::new(ReportingApprover::new(sender.clone()));
         let asker: Arc<dyn Asker> = Arc::new(ReportingAsker::new(sender.clone()));
@@ -203,6 +221,9 @@ impl Sessions for LiveSessions {
             .containers(Arc::clone(&self.containers))
             .tools(&standard)
             .call()?;
+        if scratch {
+            self.scratch_ids.insert(session::session_id(&run.session));
+        }
         Ok(Opened {
             run,
             reports,
@@ -222,7 +243,15 @@ impl Sessions for LiveSessions {
         self.vim
     }
 
+    fn open_scratch(&mut self) -> Result<Opened> {
+        let stored = session::list_scratch_sessions(&self.scratch)?;
+        self.open(starting_scratch_session(None, &stored), None)
+    }
+
     fn check_archive(&self, id: &str) -> Result<()> {
+        if self.scratch_ids.contains(id) {
+            return Ok(());
+        }
         match workspace::unfinished_work(&self.main, id)? {
             Some(reason) => bail!("{reason}: land it, or use /archive --force"),
             None => Ok(()),
@@ -230,13 +259,21 @@ impl Sessions for LiveSessions {
     }
 
     fn archive(&mut self, id: &str) -> Result<()> {
+        if self.scratch_ids.contains(id) {
+            return Ok(session::archive_session(&self.scratch, id)?);
+        }
         workspace::remove_worktree(&self.main, id)?;
         session::archive_session(&self.directory, id)?;
         Ok(())
     }
 
     fn rename(&mut self, id: &str, name: Option<&str>) -> Result<()> {
-        Ok(session::name_session(&self.directory, id, name)?)
+        let directory = if self.scratch_ids.contains(id) {
+            &self.scratch
+        } else {
+            &self.directory
+        };
+        Ok(session::name_session(directory, id, name)?)
     }
 
     fn harness_source(&self, checkout: Checkout, id: &str) -> Result<PathBuf, String> {

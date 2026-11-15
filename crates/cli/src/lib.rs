@@ -32,6 +32,10 @@ struct Args {
     /// Resume a Session by id, or the newest one if no id is given.
     #[arg(long, num_args = 0..=1, default_missing_value = LATEST)]
     resume: Option<String>,
+    /// Run in a Scratch Session, which has no project and no tools. With `--resume`, resumes
+    /// that Scratch Session by id; without, reuses the newest blank one or starts a new one.
+    #[arg(long)]
+    scratch: bool,
 }
 
 /// The binary a Rebuild builds and relaunches into, which is this one.
@@ -94,6 +98,12 @@ mod tests {
         assert_eq!(args(&["--resume"]).resume.as_deref(), Some(LATEST));
         assert_eq!(args(&["--resume", "12"]).resume.as_deref(), Some("12"));
         assert_eq!(args(&[]).resume, None);
+    }
+
+    #[test]
+    fn scratch_can_be_asked_for() {
+        assert!(!args(&[]).scratch);
+        assert!(args(&["--scratch"]).scratch);
     }
 
     #[test]

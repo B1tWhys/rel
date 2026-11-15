@@ -192,9 +192,9 @@ pub fn in_list(event: &keyboard::Event) -> Option<Message> {
 
 /// Returns the message that `key`, pressed with `modifiers`, sends wherever the person is
 /// typing, if it is one of the window's shortcuts. Each is pressed with Command on macOS and
-/// Control elsewhere: Enter sends the prompt in any mode of nvim, N starts a new Session, G shows
-/// the Session that has waited longest, and W closes the focused Panel. They need not match the
-/// TUI's keys (ADR-0010).
+/// Control elsewhere: Enter sends the prompt in any mode of nvim, N starts a new Session,
+/// Shift+N starts a Scratch Session, G shows the Session that has waited longest, and W closes
+/// the focused Panel. They need not match the TUI's keys (ADR-0010).
 fn command_shortcut(key: &Key, modifiers: Modifiers) -> Option<Message> {
     use keyboard::Key::Character;
     if !modifiers.command() {
@@ -202,6 +202,7 @@ fn command_shortcut(key: &Key, modifiers: Modifiers) -> Option<Message> {
     }
     match key.as_ref() {
         Key::Named(Named::Enter) => Some(Message::Submit),
+        Character("n") if modifiers.shift() => Some(Message::NewScratchSession),
         Character("n") => Some(Message::NewSession),
         Character("g") => Some(Message::LongestWaiting),
         Character("w") => Some(Message::Layout(LayoutKey::Close)),

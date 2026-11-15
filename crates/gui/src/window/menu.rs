@@ -108,18 +108,21 @@ pub struct Offer<'a> {
     pub rename: Id,
 }
 
-/// Whether the buttons at the right end of a Session View's bar act, which the window decides
-/// from the Session's state and the Running Harness.
+/// What the right end of a Session View's bar shows, which the window decides from the Session's
+/// state and the Running Harness.
 pub struct Actions {
     /// Whether Interrupt can do anything now.
     pub interruptible: bool,
     /// Whether Rebuild can do anything now.
     pub rebuildable: bool,
+    /// Whether the Session is a Scratch Session, which the bar says beside its Connection.
+    pub scratch: bool,
 }
 
 /// Draws the bar across the top of a Session View, with `menu` open in it: the Panel Type
 /// dropdown, the button that opens the Session menu, drawn as pressed while that menu is open,
-/// the Connection dropdown named after `current`, and the Interrupt and Rebuild buttons.
+/// the Connection dropdown named after `current`, the word `scratch` beside it for a Scratch
+/// Session, and the Interrupt and Rebuild buttons.
 pub fn session_bar<'a>(
     menu: &Menu,
     current: Option<&'a str>,
@@ -139,10 +142,12 @@ pub fn session_bar<'a>(
         button("Interrupt").on_press_maybe(actions.interruptible.then_some(Message::Interrupt));
     let rebuild = button("Rebuild").on_press_maybe(actions.rebuildable.then_some(Message::Rebuild));
     let buttons = row![interrupt, rebuild].spacing(SPACING / 2.0);
+    let scratch = actions.scratch.then(|| text("scratch"));
     bar(row![
         type_button(PanelType::SessionView, menu),
         toggle,
         connection,
+        scratch,
         space::horizontal(),
         buttons,
     ])
@@ -252,6 +257,7 @@ fn session_menu<'a>(offer: &Offer<'_>, renaming: Option<&'a String>) -> Element<
     let items = column![
         item("New", Some(Message::NewSession)),
         item("New in main checkout", Some(Message::NewMainSession)),
+        item("New scratch", Some(Message::NewScratchSession)),
         rename,
         item("Archive", archive),
     ];

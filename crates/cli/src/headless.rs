@@ -8,7 +8,9 @@ use std::sync::atomic::AtomicBool;
 
 use anyhow::Result;
 use sstack::agent::{QueuedPrompts, TurnContext};
-use sstack::open_session::{Place, Run, Start, prepare};
+use sstack::open_session::{
+    Place, Run, Start, prepare, scratch_sessions_directory, starting_scratch_session,
+};
 use sstack::protocol::{AgentEvent, ReportSender, TurnEnd};
 use sstack::session;
 use sstack::tools::DenyAll;
@@ -25,10 +27,18 @@ use crate::describe;
 ///
 /// Succeeds only if the Turn finished normally, so scripts can tell when it did not.
 pub async fn run(args: &Args, prompt: &str) -> Result<ExitCode> {
-    let start = args
-        .resume
-        .as_deref()
-        .map_or(Start::New(Place::MainCheckout), Start::Resume);
+    let scratch_stored = if args.scratch {
+        session::list_scratch_sessions(&scratch_sessions_directory()?)?
+    } else {
+        Vec::new()
+    };
+    let start = if args.scratch {
+        starting_scratch_session(args.resume.as_deref(), &scratch_stored)
+    } else {
+        args.resume
+            .as_deref()
+            .map_or(Start::New(Place::MainCheckout), Start::Resume)
+    };
     let Run {
         mut agent,
         session,

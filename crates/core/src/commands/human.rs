@@ -14,6 +14,8 @@ pub enum Command<'a> {
     New,
     /// The `/new-main` Human Command, which starts a Session in the main checkout.
     NewMain,
+    /// The `/scratch` Human Command, which starts or reuses a Scratch Session.
+    Scratch,
     /// The `/archive` Human Command, which puts the Session on screen away, deleting its worktree.
     Archive {
         /// Whether to go ahead even if that deletes work.
@@ -44,7 +46,12 @@ impl Command<'_> {
     pub fn changes_work(&self) -> bool {
         matches!(
             self,
-            Self::Prompt(_) | Self::Rebuild(_) | Self::New | Self::NewMain | Self::Archive { .. }
+            Self::Prompt(_)
+                | Self::Rebuild(_)
+                | Self::New
+                | Self::NewMain
+                | Self::Scratch
+                | Self::Archive { .. }
         )
     }
 }
@@ -60,6 +67,7 @@ pub fn parse_command(line: &str) -> Command<'_> {
         "/rebuild --worktree" => Command::Rebuild(Checkout::Worktree),
         "/new" | "/n" => Command::New,
         "/new-main" => Command::NewMain,
+        "/scratch" => Command::Scratch,
         "/archive" => Command::Archive { force: false },
         "/archive --force" => Command::Archive { force: true },
         "/vim" => Command::Vim,
@@ -95,6 +103,7 @@ mod tests {
         assert_eq!(parse_command("/new"), Command::New);
         assert_eq!(parse_command("/n"), Command::New);
         assert_eq!(parse_command("/new-main"), Command::NewMain);
+        assert_eq!(parse_command("/scratch"), Command::Scratch);
         assert_eq!(parse_command("/archive"), Command::Archive { force: false });
         assert_eq!(
             parse_command("/archive --force"),
@@ -133,6 +142,7 @@ mod tests {
     fn only_some_commands_change_work() {
         assert!(Command::Prompt("hi").changes_work());
         assert!(Command::New.changes_work());
+        assert!(Command::Scratch.changes_work());
         assert!(Command::Archive { force: true }.changes_work());
         assert!(Command::Rebuild(Checkout::Worktree).changes_work());
         assert!(!Command::Quit.changes_work());

@@ -23,6 +23,10 @@ pub struct SessionMetadata {
     /// default in settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<String>,
+    /// Whether the Session may Rebuild. Missing means it may, so Sessions written before this
+    /// field existed keep working as they did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rebuildable: Option<bool>,
     /// Facts written by a newer Harness Source, kept so that an older Running Harness, such as
     /// one relaunched from an earlier commit, does not lose them when it changes the file.
     #[serde(flatten)]
@@ -44,6 +48,13 @@ impl SessionMetadata {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(error),
         }
+    }
+
+    /// Returns whether the Session may Rebuild. Sessions written before the `rebuildable` field
+    /// existed may, so that they keep working as they did.
+    #[must_use]
+    pub fn can_rebuild(&self) -> bool {
+        self.rebuildable.unwrap_or(true)
     }
 
     /// Changes the Session Metadata of the Session stored at `log` with `change`, returning what
@@ -114,6 +125,15 @@ mod tests {
             SessionMetadata::read(&log(&dir)).unwrap(),
             SessionMetadata::default()
         );
+    }
+
+    #[test]
+    fn a_session_without_a_rebuildable_field_may_rebuild() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(SessionMetadata::read(&log(&dir)).unwrap().can_rebuild());
+
+        SessionMetadata::update(&log(&dir), |metadata| metadata.rebuildable = Some(false)).unwrap();
+        assert!(!SessionMetadata::read(&log(&dir)).unwrap().can_rebuild());
     }
 
     #[test]

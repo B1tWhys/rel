@@ -145,7 +145,7 @@ pub enum Outcome<'a> {
     /// Nothing happened, for this reason, which the interface tells the person in its own words.
     Refused(Refusal),
     /// A Human Command that only the interface can carry out, because it is about how the
-    /// interface keeps its Sessions: [`Command::New`], [`Command::NewMain`],
+    /// interface keeps its Sessions: [`Command::New`], [`Command::NewMain`], [`Command::Scratch`],
     /// [`Command::Archive`], [`Command::Vim`], [`Command::Rename`] or [`Command::Connection`]. No
     /// other comes back.
     Command(Command<'a>),
@@ -188,6 +188,8 @@ pub enum Refusal {
         /// What went wrong.
         error: String,
     },
+    /// The Session may not Rebuild, so `/rebuild` does nothing.
+    CannotRebuild,
 }
 
 /// Why the Running Harness stopped.

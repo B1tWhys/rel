@@ -10,6 +10,9 @@ use crate::commands::Skill;
 const BASE_PROMPT: &str = "You are sstack, a coding agent working in the user's project. \
 Use the tools to inspect and change the project, and verify your changes before finishing. \
 Be direct, and report results faithfully, including anything that failed.";
+/// The instructions a Scratch Session starts with, which has no project and no tools.
+const SCRATCH_PROMPT: &str = "You are a general-purpose agent. This Session has no tools. \
+Answer directly, and say when you do not know.";
 /// The file a project keeps its own instructions in.
 const INSTRUCTIONS_FILE: &str = "AGENTS.md";
 /// The file, in Claude Code's directory, a person keeps instructions for every project in.
@@ -38,6 +41,24 @@ pub fn system_prompt(project: &Path, claude_directory: Option<&Path>) -> String 
     let files = user.into_iter().chain([project.join(INSTRUCTIONS_FILE)]);
     let mut prompt = BASE_PROMPT.to_owned();
     for instructions in files.filter_map(|file| fs::read_to_string(file).ok()) {
+        prompt.push_str("\n\n");
+        prompt.push_str(&instructions);
+    }
+    prompt
+}
+
+/// Builds the system prompt for a Scratch Session: the scratch instructions, then the person's
+/// own, if there are any. A Scratch Session has no project, so no project instructions follow.
+///
+/// `claude_directory` is where Claude Code keeps the person's files, if known.
+#[must_use]
+pub fn scratch_prompt(claude_directory: Option<&Path>) -> String {
+    let user = claude_directory.map(|directory| directory.join(USER_INSTRUCTIONS_FILE));
+    let mut prompt = SCRATCH_PROMPT.to_owned();
+    for instructions in user
+        .into_iter()
+        .filter_map(|file| fs::read_to_string(file).ok())
+    {
         prompt.push_str("\n\n");
         prompt.push_str(&instructions);
     }
@@ -121,6 +142,20 @@ mod tests {
         assert_eq!(system_prompt(dir.path(), None), BASE_PROMPT);
         fs::write(dir.path().join(INSTRUCTIONS_FILE), "Use tabs.").unwrap();
         assert!(system_prompt(dir.path(), None).ends_with("\n\nUse tabs."));
+    }
+
+    #[test]
+    fn scratch_prompt_has_no_project_instructions_but_keeps_the_persons() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude = dir.path().join("claude");
+        fs::create_dir(&claude).unwrap();
+        assert_eq!(scratch_prompt(Some(&claude)), SCRATCH_PROMPT);
+        assert_eq!(scratch_prompt(None), SCRATCH_PROMPT);
+
+        fs::write(claude.join(USER_INSTRUCTIONS_FILE), "No emoji.").unwrap();
+        let prompt = scratch_prompt(Some(&claude));
+        assert_eq!(prompt, format!("{SCRATCH_PROMPT}\n\nNo emoji."));
+        assert!(!prompt.contains(INSTRUCTIONS_FILE));
     }
 
     #[test]

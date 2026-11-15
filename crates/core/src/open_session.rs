@@ -10,6 +10,7 @@ pub use controller::{NoOtherSessions, OpenSessions, SessionController, skill_pro
 pub use reporting::{ReportingApprover, ReportingAsker};
 pub use setup::{
     AskedConnection, LATEST, Place, Run, SetupError, Start, installed_skills, listed_sessions,
-    load_settings, main_checkout, prepare, sessions_directory, starting_session,
+    load_settings, main_checkout, personal_skills, prepare, scratch_sessions_directory,
+    sessions_directory, starting_scratch_session, starting_session,
 };
 pub use state::{Exit, Outcome, Refusal, SessionEvent, SessionState};

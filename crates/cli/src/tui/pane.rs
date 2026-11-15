@@ -41,6 +41,10 @@ pub struct Opened {
     pub naming: Option<Naming>,
     /// The Connections the Session can switch between, with the one it runs on now.
     pub connections: Connections,
+    /// Whether this is a Scratch Session.
+    pub scratch: bool,
+    /// Whether the Session may Rebuild.
+    pub rebuildable: bool,
 }
 
 /// Something that ended while the person was looking at another Session.
@@ -88,6 +92,10 @@ pub struct Pane {
     transcript: Transcript,
     /// The Session id and what the agent is doing.
     status: Status,
+    /// Whether this is a Scratch Session.
+    scratch: bool,
+    /// Whether the Session may Rebuild.
+    rebuildable: bool,
 }
 
 impl Pane {
@@ -96,6 +104,7 @@ impl Pane {
         let mut pane = Self::blank(summary.path, summary.modified);
         pane.first_prompt = summary.first_prompt;
         pane.name = summary.name;
+        pane.scratch = summary.scratch;
         if summary.parked {
             pane.stored = SessionState::Parked;
         }
@@ -128,6 +137,8 @@ impl Pane {
             questions: Questions::default(),
             input: Input::default(),
             transcript: Transcript::default(),
+            scratch: false,
+            rebuildable: true,
         }
     }
 
@@ -167,8 +178,12 @@ impl Pane {
         if parked {
             self.keep_put_off_wait();
         }
+        self.scratch = opened.scratch;
+        self.rebuildable = opened.rebuildable;
         self.status.set_connection(opened.connections.current());
+        self.status.set_scratch(opened.scratch);
         let controller = SessionController::new(opened.agent, opened.skills, parked)
+            .with_rebuildable(opened.rebuildable)
             .with_connections(opened.connections);
         self.controller = Some(match opened.naming {
             Some(naming) => controller.with_naming(naming, opened.events.reporter()),
@@ -219,6 +234,7 @@ impl Pane {
             name: session::listed_name(self.known_name().as_deref()),
             activity: self.activity(),
             waiting: self.state().is_waiting().then(|| self.waits.waited(now)),
+            scratch: self.scratch,
         }
     }
 

@@ -287,6 +287,9 @@ impl InSession<'_> {
         match command {
             Command::Prompt(text) => Some(self.sessions.focus.start_turn(text.to_owned(), text)),
             Command::Unknown(line) => Some(self.harness.run_skill(line, self.sessions.focus)),
+            Command::Rebuild(_) if !self.sessions.focus.can_rebuild() => {
+                Some(Outcome::Refused(Refusal::CannotRebuild))
+            }
             Command::Rebuild(checkout) => self.advance(Trigger::RebuildAsked(checkout)),
             Command::Quit => self.quit(),
             Command::Empty => None,

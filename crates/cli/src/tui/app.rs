@@ -63,6 +63,12 @@ pub trait Sessions {
     /// Returns an error if the Session cannot be readied.
     fn open(&mut self, start: Start<'_>) -> Result<Opened>;
 
+    /// Starts an agent on a Scratch Session, reusing the newest blank one if there is one.
+    ///
+    /// # Errors
+    /// Returns an error if the Session cannot be readied.
+    fn open_scratch(&mut self) -> Result<Opened>;
+
     /// Refuses, saying why, if archiving the Session with id `id` would lose work.
     ///
     /// # Errors
@@ -341,6 +347,7 @@ impl App<'_> {
         match *command {
             Command::New => self.open_new(Place::Worktree),
             Command::NewMain => self.open_new(Place::MainCheckout),
+            Command::Scratch => self.open_scratch(),
             Command::Archive { force } => self.archive(force),
             Command::Vim => self.panes[self.shown].toggle_vim(),
             Command::Rename(name) => self.rename(name),
@@ -524,6 +531,17 @@ impl App<'_> {
                 self.shown = self.panes.len() - 1;
             }
             Err(error) => self.notice(format!("could not start a new Session: {error}")),
+        }
+    }
+
+    /// Starts a Scratch Session and puts it on screen, leaving the others running.
+    fn open_scratch(&mut self) {
+        match self.sessions.open_scratch() {
+            Ok(opened) => {
+                self.panes.push(Pane::opened(opened));
+                self.shown = self.panes.len() - 1;
+            }
+            Err(error) => self.notice(format!("could not start a Scratch Session: {error}")),
         }
     }
 
@@ -718,6 +736,7 @@ fn refusal_text(refusal: &Refusal) -> String {
         Refusal::UnreadableSkill { name, error } => {
             format!("could not load the Skill {name}: {error}")
         }
+        Refusal::CannotRebuild => "this Session cannot Rebuild".to_owned(),
     }
 }
 
@@ -839,15 +858,23 @@ mod tests {
                 bail!(failure);
             }
             let id = match start {
-                Start::Resume(id) => id.to_owned(),
+                Start::Resume(id) | Start::ResumeScratch(id) => id.to_owned(),
                 Start::New(place) => {
                     self.places.borrow_mut().push(place);
                     self.created += 1;
                     format!("new{}", self.created)
                 }
+                Start::NewScratch => {
+                    self.created += 1;
+                    format!("scratch{}", self.created)
+                }
             };
             let path = self.root.join(id).with_extension("jsonl");
             Ok(opened(&path, self.provider.clone(), &self.sender))
+        }
+
+        fn open_scratch(&mut self) -> Result<Opened> {
+            self.open(Start::NewScratch)
         }
 
         fn check_archive(&self, _id: &str) -> Result<()> {
@@ -1405,6 +1432,7 @@ mod tests {
             name: None,
             modified: SystemTime::now() - Duration::from_secs(age),
             parked: false,
+            scratch: false,
         }
     }
 
@@ -2188,6 +2216,7 @@ mod tests {
             name: None,
             modified: SystemTime::now(),
             parked: true,
+            scratch: false,
         };
         let provider = Arc::new(ScriptedProvider::new(vec![Ok(reply("carried on"))]));
         let mut h = start(h.stopped().await, provider, vec![stored]);

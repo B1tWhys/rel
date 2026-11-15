@@ -18,6 +18,8 @@ pub struct Status {
     session: String,
     /// The name of the Connection the Session runs on. Missing until the Session is opened.
     connection: Option<String>,
+    /// Whether this is a Scratch Session, which the line says beside its Connection.
+    scratch: bool,
     /// Whether a Turn is running.
     working: bool,
     /// What other Sessions are doing, when the sidebar is not there to say.
@@ -30,6 +32,7 @@ impl Status {
         Self {
             session,
             connection: None,
+            scratch: false,
             working: false,
             others: None,
         }
@@ -45,6 +48,11 @@ impl Status {
         self.connection = Some(connection.to_owned());
     }
 
+    /// Marks whether this is a Scratch Session, which the line says beside its Connection.
+    pub fn set_scratch(&mut self, scratch: bool) {
+        self.scratch = scratch;
+    }
+
     /// Returns what the status line says.
     fn text(&self) -> String {
         let (state, stop) = if self.working {
@@ -56,13 +64,15 @@ impl Status {
             .others
             .as_ref()
             .map_or_else(String::new, |others| format!(" | {others}"));
-        let connection = self
-            .connection
-            .as_ref()
-            .map_or_else(String::new, |connection| format!(" | {connection}"));
+        let connection = match (&self.connection, self.scratch) {
+            (Some(connection), true) => format!(" | scratch {connection}"),
+            (Some(connection), false) => format!(" | {connection}"),
+            (None, true) => " | scratch".to_owned(),
+            (None, false) => String::new(),
+        };
         format!(
             "session {}{connection} | {state}{others} | {stop} | Alt-E/Y switch | Alt-G next | \
-             PgUp/PgDn scroll | /new /vim /connection /rebuild /quit",
+             PgUp/PgDn scroll | /scratch /new /vim /connection /rebuild /quit",
             self.session
         )
     }
@@ -90,6 +100,14 @@ mod tests {
     use crate::tui::test_support::drawn;
     use insta::assert_snapshot;
     use sstack::protocol::TurnEnd;
+
+    #[test]
+    fn a_scratch_session_says_so_beside_its_connection() {
+        let mut status = Status::new("42".into());
+        status.set_scratch(true);
+        status.set_connection("openai");
+        assert!(status.text().contains("| scratch openai"));
+    }
 
     #[test]
     fn shows_the_session_and_whether_a_turn_is_running() {

@@ -150,6 +150,22 @@ pub fn quiet(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+/// Returns the style of a Scratch Session's row in the sidebar, whose background sits between the
+/// panel and main colors so it stands apart from other rows.
+pub fn scratch(theme: &Theme, status: button::Status) -> button::Style {
+    let color = if status == button::Status::Hovered {
+        deviate(mix(SURFACE, PRIMARY, 0.5), HOVER_LIFT)
+    } else {
+        mix(SURFACE, PRIMARY, 0.5)
+    };
+    let pair = Pair::new(color, TEXT);
+    button::Style {
+        background: Some(pair.color.into()),
+        text_color: pair.text,
+        ..button::secondary(theme, status)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +181,7 @@ mod tests {
             (TEXT, SURFACE),
             (TEXT, content_panel_color()),
             (TEXT, deviate(SURFACE, HOVER_LIFT)),
+            (TEXT, mix(SURFACE, PRIMARY, 0.5)),
             (muted_color(), BACKGROUND),
             (DANGER, BACKGROUND),
             (DANGER, SURFACE),

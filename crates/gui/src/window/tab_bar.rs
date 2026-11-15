@@ -67,7 +67,7 @@ impl Tab {
             .spacing(SPACING)
             .align_y(Vertical::Center);
         let tab = button(label)
-            .style(sessions_list::style(self.shown, activity))
+            .style(sessions_list::style(self.shown, activity, false))
             .width(Fill)
             .on_press(Message::Tab(self.recent));
         if fitted == words {

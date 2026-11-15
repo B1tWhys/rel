@@ -261,6 +261,7 @@ mod tests {
             name: (*id).to_owned(),
             activity: Activity::Idle,
             waiting: None,
+            scratch: false,
         });
         Listing {
             rows: rows.collect(),

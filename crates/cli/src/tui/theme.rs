@@ -59,6 +59,10 @@ pub const BORDER: Style = Style::new().fg(SHADOW);
 /// The line telling the person where they are and what they can do.
 pub const STATUS: Style = Style::new().fg(TAUPE).bg(RAISED);
 
+/// The background behind a Scratch Session's row in the sidebar, which tells it apart without
+/// taking another column.
+pub const SCRATCH: Style = Style::new().bg(RAISED);
+
 /// The frame and title of a question the person must answer before anything else happens.
 pub const ATTENTION: Style = Style::new().fg(BRICK);
 

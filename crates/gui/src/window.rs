@@ -174,6 +174,12 @@ pub trait Sessions {
     /// prompt does from the start if so.
     fn wants_vim(&self) -> bool;
 
+    /// Readies a Scratch Session, reusing the newest blank one if there is one.
+    ///
+    /// # Errors
+    /// Fails if the Session cannot be readied.
+    fn open_scratch(&mut self) -> Result<Opened>;
+
     /// Refuses, saying why, if archiving the Session with id `id` would lose work.
     ///
     /// # Errors
@@ -357,6 +363,8 @@ pub enum Message {
     /// The person asked for an Empty Session View whose Session will work in the main checkout,
     /// as `/new-main` does.
     NewMainSession,
+    /// The person asked for a Scratch Session, as `/scratch` does.
+    NewScratchSession,
     /// The person opened, closed or typed into the menu.
     Menu(MenuEvent),
     /// The person chose this Panel Type from the dropdown in the focused Content Panel's bar,
@@ -820,6 +828,7 @@ impl Window {
             Message::Show(_)
                 | Message::NewSession
                 | Message::NewMainSession
+                | Message::NewScratchSession
                 | Message::Archive
                 | Message::SwitchConnection(_)
         );
@@ -830,6 +839,7 @@ impl Window {
             Message::Show(id) => self.show_id(&id),
             Message::NewSession => self.general_command("/new"),
             Message::NewMainSession => self.general_command("/new-main"),
+            Message::NewScratchSession => self.general_command("/scratch"),
             Message::Archive => self.command("/archive"),
             Message::SwitchConnection(name) => self.command(&format!("/connection {name}")),
             Message::LongestWaiting => self.show_longest_waiting(),
@@ -1071,7 +1081,8 @@ impl Window {
         let draining = self.harness.phase().is_draining();
         menu::Actions {
             interruptible: session.is_some_and(|view| view.state().in_turn()) || draining,
-            rebuildable: session.is_some() && !draining,
+            rebuildable: session.is_some_and(TrackedSession::rebuildable) && !draining,
+            scratch: session.is_some_and(TrackedSession::scratch),
         }
     }
 
@@ -1443,6 +1454,7 @@ impl Window {
         match *command {
             Command::New => self.open_unstarted(Place::Worktree),
             Command::NewMain => self.open_unstarted(Place::MainCheckout),
+            Command::Scratch => self.open_scratch(),
             Command::Archive { force } => self.archive(force),
             Command::Rename(name) => {
                 self.rename(name);
@@ -1541,6 +1553,20 @@ impl Window {
             self.views[index].attach(opened, prompt);
         }
         Ok(())
+    }
+
+    /// Starts a Scratch Session and puts it on screen, leaving the others running.
+    fn open_scratch(&mut self) -> Task<Message> {
+        match self.sessions.open_scratch() {
+            Ok(opened) => {
+                let session = TrackedSession::opened(opened, None);
+                let index = self.views.len();
+                self.views.push(session);
+                self.put_on_screen(index);
+                Task::none()
+            }
+            Err(error) => self.notice(format!("could not start a Scratch Session: {error}")),
+        }
     }
 
     /// Makes `name` the Session Name of the Session on screen, or with `None` goes back to its
@@ -1920,6 +1946,7 @@ fn refusal_text(refusal: &Refusal) -> String {
         Refusal::UnreadableSkill { name, error } => {
             format!("could not read the Skill {name}: {error}")
         }
+        Refusal::CannotRebuild => "this Session cannot Rebuild".to_owned(),
     }
 }
 

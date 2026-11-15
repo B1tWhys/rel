@@ -35,6 +35,8 @@ pub struct SessionController {
     /// The Connections the Session can switch between. Missing for a Session that can never
     /// leave the one it was opened on.
     connections: Option<Connections>,
+    /// Whether the Session may Rebuild.
+    rebuildable: bool,
 }
 
 /// What a Session's running Turn waits for the person to answer, and where the answer goes.
@@ -90,7 +92,21 @@ impl SessionController {
             naming: NameWork::Unwanted,
             open: None,
             connections: None,
+            rebuildable: true,
         }
+    }
+
+    /// Marks whether the Session may Rebuild. Sessions are able unless told otherwise.
+    #[must_use]
+    pub fn with_rebuildable(mut self, rebuildable: bool) -> Self {
+        self.rebuildable = rebuildable;
+        self
+    }
+
+    /// Returns whether the Session may Rebuild.
+    #[must_use]
+    pub fn can_rebuild(&self) -> bool {
+        self.rebuildable
     }
 
     /// Lets the person switch the Session between `connections`.
@@ -534,6 +550,17 @@ mod tests {
         assert_eq!(submit(""), None);
         let unknown = Refusal::UnknownCommand("/nope".into());
         assert_eq!(submit("/nope"), Some(Outcome::Refused(unknown)));
+    }
+
+    #[tokio::test]
+    async fn a_session_that_cannot_rebuild_refuses_the_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = controller(&dir, "a").with_rebuildable(false);
+        let mut harness = RunningHarness::default();
+        let refused = harness
+            .in_session(&mut session, &mut NoOtherSessions)
+            .submit("/rebuild");
+        assert_eq!(refused, Some(Outcome::Refused(Refusal::CannotRebuild)));
     }
 
     #[tokio::test]

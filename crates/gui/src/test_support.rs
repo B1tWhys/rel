@@ -119,6 +119,8 @@ fn open_stored(dir: &Path, path: PathBuf, script: Vec<Scripted>) -> Opened {
         vim: false,
         skills: Vec::new(),
         naming: None,
+        scratch: false,
+        rebuildable: true,
     };
     Opened {
         run,
@@ -264,8 +266,14 @@ impl Sessions for TestSessions {
             bail!("the Session is open elsewhere");
         }
         let id = match start {
-            Start::Resume(id) => id.to_owned(),
+            Start::Resume(id) | Start::ResumeScratch(id) => id.to_owned(),
             Start::New(place) => self.start(place, connection),
+            Start::NewScratch => {
+                let id = format!("scratch{}", self.next);
+                self.next += 1;
+                store(&self.dir, &id, &[]);
+                id
+            }
         };
         self.done.borrow_mut().opened.push(id.clone());
         let script = self.scripts.pop_front().unwrap_or_default();
@@ -292,6 +300,10 @@ impl Sessions for TestSessions {
 
     fn wants_vim(&self) -> bool {
         self.vim
+    }
+
+    fn open_scratch(&mut self) -> Result<Opened> {
+        self.open(Start::NewScratch, None)
     }
 
     fn check_archive(&self, _id: &str) -> Result<()> {
