@@ -285,20 +285,23 @@ async fn command_w_pressed_in_vim_input_closes_the_panel() {
 }
 
 #[tokio::test]
-async fn option_shift_q_closes_nothing_wherever_it_is_pressed() {
-    let (_dir, mut window) = window(vec![]);
+async fn option_shift_q_closes_the_focused_panel_wherever_it_is_pressed() {
+    let (_dir, mut window) = two_sessions();
     let option_shift_q = press(
         Key::Character("q".into()),
         Modifiers::ALT | Modifiers::SHIFT,
     );
 
     heard(&mut window, option_shift_q.clone());
+    assert_eq!(shape(&window), "h[list 1*]");
+
     let _ = send(&mut window, "/vim");
     heard(&mut window, option_shift_q.clone());
-    pressed(&mut window, [LayoutKey::Focus(Direction::Left)]);
-    heard(&mut window, option_shift_q);
+    assert_eq!(shape(&window), "list*");
 
-    assert_eq!(shape(&window), "h[list* 1]");
+    heard(&mut window, option_shift_q);
+    assert_eq!(shape(&window), "empty");
+    assert_eq!(window.views.len(), 2);
 }
 
 #[tokio::test]

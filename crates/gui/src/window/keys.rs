@@ -17,8 +17,9 @@ use super::Message;
 use crate::layout::{Axis, Direction, Kind};
 
 /// What a Layout key asks for, which acts on the focused Panel (ADR-0020). Each is pressed with
-/// Option on macOS and Alt elsewhere, with the letters of i3's default keys, except
-/// [`Self::Close`], which is Command-W as in other desktop apps.
+/// Option on macOS and Alt elsewhere, with the letters of i3's default keys. [`Self::Close`] is
+/// Command-W as in other desktop apps, and also Option-Shift-Q on macOS and Alt-Shift-Q
+/// elsewhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutKey {
     /// Focus for the Content Panel next to the focused Panel this way: H, J, K or L.
@@ -35,7 +36,8 @@ pub enum LayoutKey {
     /// Focus for the Panel around the focused Panel: A.
     FocusParent,
     /// The focused Panel closed with everything inside it, which leaves every Session open:
-    /// Command-W on macOS and Control-W elsewhere.
+    /// Command-W on macOS and Control-W elsewhere, or Option-Shift-Q on macOS and Alt-Shift-Q
+    /// elsewhere.
     Close,
 }
 
@@ -162,9 +164,13 @@ fn unshifted(letter: char) -> Option<LayoutKey> {
     }
 }
 
-/// Returns what the Layout key `letter` asks for when pressed with Shift.
+/// Returns what the Layout key `letter` asks for when pressed with Shift. Q closes the focused
+/// Panel, the same as Command-W.
 fn shifted(letter: char) -> Option<LayoutKey> {
-    direction(letter).map(LayoutKey::Move)
+    match letter {
+        'q' => Some(LayoutKey::Close),
+        letter => direction(letter).map(LayoutKey::Move),
+    }
 }
 
 /// Returns the message a key sends that no widget kept, if any: Escape interrupts, and the keys
@@ -246,7 +252,7 @@ mod tests {
     use super::*;
 
     /// Every Layout key: its letter, whether Shift is held, and what it asks for.
-    const LAYOUT_KEYS: [(&str, bool, LayoutKey); 13] = [
+    const LAYOUT_KEYS: [(&str, bool, LayoutKey); 14] = [
         ("h", false, LayoutKey::Focus(Direction::Left)),
         ("j", false, LayoutKey::Focus(Direction::Down)),
         ("k", false, LayoutKey::Focus(Direction::Up)),
@@ -260,6 +266,7 @@ mod tests {
         ("t", false, LayoutKey::Arrange(Kind::Tabs)),
         ("e", false, LayoutKey::ToggleSplit),
         ("a", false, LayoutKey::FocusParent),
+        ("q", true, LayoutKey::Close),
     ];
 
     /// A place on the keyboard that says nothing about the key there.
@@ -383,13 +390,7 @@ mod tests {
         for modifiers in held {
             assert!(asked(shortcut(&press("h", modifiers)).as_ref()).is_none());
         }
-        let unkept = [
-            ("q", false),
-            ("q", true),
-            ("c", true),
-            ("x", false),
-            ("x", true),
-        ];
+        let unkept = [("q", false), ("c", true), ("x", false), ("x", true)];
         for (letter, shift) in unkept {
             let pressed = press(letter, alt(shift));
             assert!(shortcut(&pressed).is_none(), "{letter} with Shift {shift}");
@@ -546,9 +547,15 @@ mod tests {
     }
 
     #[test]
-    fn option_shift_q_and_option_shift_return_are_left_alone_by_every_path() {
-        for event in [press("q", alt(true)), named(Named::Enter, alt(true))] {
-            assert_eq!(sent_by_every_path(&event), vec![None; 4], "{event:?}");
-        }
+    fn option_shift_q_closes_the_focused_panel_by_every_path() {
+        let close = Some("Layout(Close)".to_owned());
+        let sent = sent_by_every_path(&press("q", alt(true)));
+        assert_eq!(sent, vec![close; 4]);
+    }
+
+    #[test]
+    fn option_shift_return_is_left_alone_by_every_path() {
+        let event = named(Named::Enter, alt(true));
+        assert_eq!(sent_by_every_path(&event), vec![None; 4], "{event:?}");
     }
 }
