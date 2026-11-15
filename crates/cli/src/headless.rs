@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 use anyhow::Result;
 use sstack::agent::{QueuedPrompts, TurnContext};
 use sstack::open_session::{Place, Run, Start, prepare};
-use sstack::protocol::{AgentEvent, TurnEnd};
+use sstack::protocol::{AgentEvent, ReportSender, TurnEnd};
 use sstack::session;
 use sstack::tools::DenyAll;
 use sstack::workspace::Containers;
@@ -41,6 +41,7 @@ pub async fn run(args: &Args, prompt: &str) -> Result<ExitCode> {
         .maybe_model(args.model.as_deref())
         .approver(|_| Arc::new(DenyAll))
         .asker(|_| None)
+        .reports(|_| ReportSender::new(|_| {}))
         .containers(Arc::new(Containers::new(Vec::new())))
         .tools(&standard)
         .call()?;

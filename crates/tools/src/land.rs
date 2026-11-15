@@ -9,8 +9,8 @@ use tokio::process::Command;
 
 use super::project::Project;
 use sstack::connection::ToolSpec;
-use sstack::protocol::Verdict;
-use sstack::tools::{Approver, CommandRequest, Tool, ToolError};
+use sstack::protocol::{Answer, Choice, Question, ReportSender, Response, SessionReport, Verdict};
+use sstack::tools::{Approver, Asker, CommandRequest, Tool, ToolError};
 use sstack::workspace::REPOSITORY_ENV;
 
 /// How many times to try before giving up on a main branch that keeps moving.
@@ -25,6 +25,9 @@ const MAX_OUTPUT_CHARS: usize = 8_000;
 ///
 /// Rebasing and fast-forwarding skip pre-commit hooks, so the checks run again on the rebased
 /// result. Otherwise two changes that each pass could land as one that does not.
+///
+/// After a successful landing, the tool asks the person whether to archive the Session, and
+/// reports a [`SessionReport::ArchiveRequested`] if they say so.
 pub struct Land {
     /// The worktree the Session works in.
     pub worktree: Arc<Project>,
@@ -32,6 +35,10 @@ pub struct Land {
     pub main: PathBuf,
     /// Who decides whether the landing may happen.
     pub approver: Arc<dyn Approver>,
+    /// Who answers the Question about archiving, if anyone is there to.
+    pub asker: Option<Arc<dyn Asker>>,
+    /// Where the tool reports a request to archive the Session once its Turn ends.
+    pub reports: ReportSender,
     /// Environment variables withheld from the checks.
     pub secret_env: Vec<String>,
 }
@@ -131,6 +138,44 @@ impl Land {
             "{target} kept moving: try again in a moment"
         )))
     }
+
+    /// Asks the person whether to archive the Session, if there is anyone to ask, and reports a
+    /// [`SessionReport::ArchiveRequested`] when they pick the first choice.
+    async fn offer_archive(&self, landed: String) -> String {
+        let Some(asker) = &self.asker else {
+            return landed;
+        };
+        let question = archive_question();
+        let Response::Answered(answers) = asker.ask(vec![question]).await else {
+            return landed;
+        };
+        if answers.first() == Some(&Answer::Choice(0)) {
+            self.reports.send(SessionReport::ArchiveRequested);
+            format!("{landed} (the Session will be archived when this Turn ends)")
+        } else {
+            landed
+        }
+    }
+}
+
+/// The Question the tool asks once a landing has succeeded, whose first choice asks the interface
+/// to archive the Session once the Turn ends.
+fn archive_question() -> Question {
+    Question {
+        header: "Archive".into(),
+        text: "This Session's work is landed. Archive the Session once this Turn ends?".into(),
+        choices: vec![
+            Choice {
+                label: "Archive now".into(),
+                description: "Put this Session away when the Turn ends".into(),
+            },
+            Choice {
+                label: "Keep working".into(),
+                description: "Leave this Session open".into(),
+            },
+        ],
+        recommended: Some(0),
+    }
 }
 
 /// Returns everything a finished command printed.
@@ -183,7 +228,8 @@ impl Tool for Land {
             name: "land".into(),
             description: "Move this Session's commits onto the main branch: rebases them, reruns \
                           the project's checks, then fast-forwards. Never pushes. The user \
-                          approves each landing."
+                          approves each landing. After a successful landing, asks whether to \
+                          archive the Session once the Turn ends."
                 .into(),
             input_schema: json!({"type": "object", "properties": {}}),
         }
@@ -202,7 +248,10 @@ impl Tool for Land {
             can_run_in_sandbox: false,
         };
         match self.approver.approve(&request).await {
-            Verdict::Allow => self.land_on(&target, &branch).await,
+            Verdict::Allow => {
+                let landed = self.land_on(&target, &branch).await?;
+                Ok(self.offer_archive(landed).await)
+            }
             Verdict::Deny => Err(ToolError::Failed("the user denied this landing".to_owned())),
             Verdict::RunInSandbox => Err(ToolError::Failed(
                 "a landing cannot run in the Sandbox".to_owned(),
@@ -220,28 +269,57 @@ mod tests {
     use sstack::workspace::{self, test_support::repository};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
+    use std::sync::Mutex;
 
-    /// A repository with one Session worktree, and the tool that lands it.
+    use async_trait::async_trait;
+
+    /// An Asker that answers every Question with `answer`, which the tool reads as the person's
+    /// choice about archiving.
+    struct ScriptedAsker {
+        /// The answer to give.
+        answer: Answer,
+    }
+
+    #[async_trait]
+    impl Asker for ScriptedAsker {
+        async fn ask(&self, _questions: Vec<Question>) -> Response {
+            Response::Answered(vec![self.answer.clone()])
+        }
+    }
+
+    /// A repository with one Session worktree, the tool that lands it, and the reports it sends.
     struct Fixture {
         dir: tempfile::TempDir,
         worktree: PathBuf,
         land: Land,
+        reports: Arc<Mutex<Vec<SessionReport>>>,
     }
 
+    /// Makes a [`Fixture`] whose tool has nobody to ask about archiving, so it reports nothing.
     fn fixture(approver: Arc<dyn Approver>) -> Fixture {
+        fixture_with(approver, None)
+    }
+
+    /// Makes a [`Fixture`] whose tool asks `asker` about archiving, if there is one.
+    fn fixture_with(approver: Arc<dyn Approver>, asker: Option<Arc<dyn Asker>>) -> Fixture {
         let dir = tempfile::tempdir().unwrap();
         repository(dir.path());
         let worktree = workspace::create_worktree(dir.path(), "1").unwrap();
+        let reports = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&reports);
         let land = Land {
             worktree: Arc::new(Project::new(&worktree).unwrap()),
             main: dir.path().to_owned(),
             approver,
+            asker,
+            reports: ReportSender::new(move |report| captured.lock().unwrap().push(report)),
             secret_env: vec![],
         };
         Fixture {
             dir,
             worktree,
             land,
+            reports,
         }
     }
 
@@ -270,6 +348,42 @@ mod tests {
 
         assert_eq!(landed, "landed session/1 on main");
         assert!(f.dir.path().join("a.txt").exists());
+        assert!(f.reports.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn landing_can_ask_to_archive_the_session_once_the_turn_ends() {
+        let asker = Arc::new(ScriptedAsker {
+            answer: Answer::Choice(0),
+        });
+        let f = fixture_with(Arc::new(AllowAll), Some(asker));
+        commit(&f.worktree, "a.txt", "a");
+
+        let landed = f.land.run(json!({})).await.unwrap();
+
+        assert_eq!(
+            landed,
+            "landed session/1 on main (the Session will be archived when this Turn ends)"
+        );
+        assert!(matches!(
+            f.reports.lock().unwrap().as_slice(),
+            [SessionReport::ArchiveRequested]
+        ));
+        assert!(f.dir.path().join("a.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn landing_with_a_person_who_keeps_working_asks_for_no_archive() {
+        let asker = Arc::new(ScriptedAsker {
+            answer: Answer::Choice(1),
+        });
+        let f = fixture_with(Arc::new(AllowAll), Some(asker));
+        commit(&f.worktree, "a.txt", "a");
+
+        let landed = f.land.run(json!({})).await.unwrap();
+
+        assert_eq!(landed, "landed session/1 on main");
+        assert!(f.reports.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

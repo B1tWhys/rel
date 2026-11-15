@@ -415,6 +415,21 @@ async fn a_session_with_a_turn_running_cannot_be_archived() {
 }
 
 #[tokio::test]
+async fn an_archive_request_puts_the_session_away_once_its_turn_ends() {
+    let (_dir, mut window, done) = window_with(vec![Ok(reply("busy"))], |_, _| {});
+    let _ = send(&mut window, "go");
+    let id = window.view_ref().id().to_owned();
+
+    let _ = window.update(Message::Report(id.clone(), SessionReport::ArchiveRequested));
+    let _ = window.update(Message::Report(
+        id,
+        SessionReport::TurnEnded(Ok(TurnEnd::Finished)),
+    ));
+
+    assert_eq!(done.borrow().archived, ["1"]);
+}
+
+#[tokio::test]
 async fn work_that_would_be_lost_stops_archiving_unless_forced() {
     let (_dir, mut window, done) = window_with(vec![], |_, sessions| {
         sessions.unfinished = Some("the worktree has changes".into());

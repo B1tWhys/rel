@@ -199,6 +199,7 @@ impl Sessions for LiveSessions {
             .maybe_model(self.model.as_deref())
             .approver(|_| approver)
             .asker(|_| Some(asker))
+            .reports(|_| sender.clone())
             .containers(Arc::clone(&self.containers))
             .tools(&standard)
             .call()?;

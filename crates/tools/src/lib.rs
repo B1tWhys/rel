@@ -67,6 +67,8 @@ pub fn standard(context: &ToolContext) -> io::Result<Vec<Box<dyn Tool>>> {
             worktree: project,
             main: main.clone(),
             approver: context.approver.clone(),
+            asker: context.asker.clone(),
+            reports: context.reports.clone(),
             secret_env: context.secret_env.clone(),
         }));
     }
@@ -78,6 +80,7 @@ pub(crate) mod test_support {
     use std::path::Path;
     use std::sync::{Arc, Mutex};
 
+    use sstack::protocol::ReportSender;
     pub use sstack::tools::test_support::{AllowAll, DeferAll};
     use sstack::tools::{Approver, SessionInfo, ToolBox, ToolContext};
     use sstack::workspace::Sandbox;
@@ -108,6 +111,7 @@ pub(crate) mod test_support {
             sandbox: disabled(),
             approver,
             asker: None,
+            reports: ReportSender::new(|_| {}),
             skills: vec![],
             main_checkout: None,
             secret_env: vec![],

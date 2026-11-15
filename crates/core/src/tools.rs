@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::commands::Skill;
 use crate::connection::{Effort, ToolSpec};
-use crate::protocol::{Question, Response, Verdict};
+use crate::protocol::{Question, ReportSender, Response, Verdict};
 use crate::session::ToolCall;
 use crate::workspace::Sandbox;
 
@@ -120,6 +120,9 @@ pub struct ToolContext {
     pub approver: Arc<dyn Approver>,
     /// Who answers the model's Questions, if anyone does.
     pub asker: Option<Arc<dyn Asker>>,
+    /// Where a tool reports something about the Session for the interface to act on, such as a
+    /// request to archive the Session once its Turn ends.
+    pub reports: ReportSender,
     /// The Skills the model may load on its own.
     #[builder(default)]
     pub skills: Vec<Skill>,

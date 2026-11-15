@@ -16,6 +16,7 @@ use crate::connection::{
     self, Config, ConfigError, Connection, ConnectionError, Connections, MissingSecret, Provider,
     ProviderError, SystemKeyring, resolve_secret,
 };
+use crate::protocol::ReportSender;
 use crate::session::{
     self, Entry, Naming, SessionError, SessionLog, SessionMetadata, SessionSummary, SkillListing,
 };
@@ -248,6 +249,9 @@ pub fn prepare(
     /// Makes, from the Session's id, whoever answers the model's Questions. With none, as when
     /// nobody is there to answer, the model cannot ask any.
     asker: impl FnOnce(&str) -> Option<Arc<dyn Asker>>,
+    /// Makes, from the Session's id, where its tools report things for the interface to act on,
+    /// such as a request to archive the Session once its Turn ends.
+    reports: impl FnOnce(&str) -> ReportSender,
     /// The runtime for the Session's Sandbox, shared with every other Session of the run.
     containers: Arc<Containers>,
     /// Makes the tools the model may use in the Session.
@@ -282,6 +286,7 @@ pub fn prepare(
         .place(&place)
         .approver(approver(&id))
         .maybe_asker(asker(&id))
+        .reports(reports(&id))
         .containers(containers)
         .tools(tools)
         .skills(&installed)
@@ -482,6 +487,8 @@ fn agent_config(
     approver: Arc<dyn Approver>,
     /// Who answers the model's Questions in the Session, if anyone does.
     asker: Option<Arc<dyn Asker>>,
+    /// Where the Session's tools report things for the interface to act on.
+    reports: ReportSender,
     /// The runtime for the Session's Sandbox.
     containers: Arc<Containers>,
     /// Makes the tools the model may use in the Session.
@@ -505,6 +512,7 @@ fn agent_config(
         root: workspace,
         approver,
         asker,
+        reports,
         skills: offered_skills(skills),
         main_checkout: place.worktree.as_ref().map(|_| backend.main.to_owned()),
         secret_env: backend.secrets.clone(),

@@ -34,6 +34,9 @@ pub enum SessionReport {
     Question(QuestionRequest),
     /// The Rebuild's build finished, with the new binary or what went wrong.
     BuildFinished(Result<PathBuf, String>),
+    /// The person answered that the Session should be archived once its running Turn ends, after
+    /// the `land` tool moved its work onto the main branch. The interface puts it away then.
+    ArchiveRequested,
     /// The Running Harness has something to tell the person, such as a mistyped Human Command.
     Notice(String),
     /// The attempt to give the Session its Session Name from the person's first input ended, with

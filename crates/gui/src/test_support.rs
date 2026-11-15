@@ -96,6 +96,7 @@ fn open_stored(dir: &Path, path: PathBuf, script: Vec<Scripted>) -> Opened {
         .sandbox(Arc::new(Sandbox::disabled()))
         .approver(Arc::new(ReportingApprover::new(sender.clone())))
         .asker(Arc::new(ReportingAsker::new(sender.clone())))
+        .reports(sender.clone())
         .session_info(Arc::new(Mutex::new(SessionInfo {
             session_id: "1".into(),
             model: "scripted".into(),

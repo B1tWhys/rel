@@ -23,7 +23,7 @@ use sstack::workspace::Checkout;
 
 use super::component::{Component, KeyOutcome};
 use super::components::{Activity, Row, SIDEBAR_WIDTH, Sidebar};
-use sstack::protocol::SessionReport;
+use sstack::protocol::{SessionReport, TurnEnd};
 
 use super::event::{Action, Event, EventReceiver};
 use super::pane::{Opened, Pane};
@@ -115,6 +115,9 @@ pub struct App<'a> {
     /// Whether the person has heard that nvim is missing, which every Session would otherwise
     /// repeat.
     told_nvim_missing: bool,
+    /// Sessions the person asked to archive once their running Turn ends, after the `land` tool
+    /// landed their work.
+    archive_after_turn: Vec<String>,
 }
 
 #[bon]
@@ -149,6 +152,7 @@ impl<'a> App<'a> {
             cursor_style: SetCursorStyle::DefaultUserShape,
             title: String::new(),
             told_nvim_missing: false,
+            archive_after_turn: Vec::new(),
         }
     }
 }
@@ -237,13 +241,67 @@ impl App<'_> {
     fn pass_on(&mut self, id: &str, event: &Event) -> Option<Exit> {
         let index = self.position(id)?;
         self.panes[index].observe(event, index == self.shown);
+        if let Event::Vim(vim) = event {
+            return self.vim_event(index, vim);
+        }
+        let Event::Report(report) = event else {
+            return None;
+        };
+        if matches!(report, SessionReport::ArchiveRequested) {
+            return self.remember_archive(id);
+        }
+        self.pass_report(id, report)
+    }
+
+    /// Handles something nvim reported for the Session at position `index`.
+    fn vim_event(&mut self, index: usize, event: &VimEvent) -> Option<Exit> {
         match event {
-            Event::Vim(VimEvent::Submitted(line)) => return self.vim_submitted(index, line),
-            Event::Vim(VimEvent::Lost { failure, .. }) => self.vim_lost(index, failure),
-            Event::Report(report) => return self.drive(index, Happened::Reported(report)),
-            _ => {}
+            VimEvent::Submitted(line) => self.vim_submitted(index, line),
+            VimEvent::Lost { failure, .. } => {
+                self.vim_lost(index, failure);
+                None
+            }
+            VimEvent::State(_) => None,
+        }
+    }
+
+    /// Notes that the person asked to archive the Session once its Turn ends.
+    fn remember_archive(&mut self, id: &str) -> Option<Exit> {
+        if !self.archive_after_turn.iter().any(|asked| asked == id) {
+            self.archive_after_turn.push(id.to_owned());
         }
         None
+    }
+
+    /// Passes a report to the Running Harness and, once a Turn the person asked to archive has
+    /// ended, puts the Session away.
+    fn pass_report(&mut self, id: &str, report: &SessionReport) -> Option<Exit> {
+        let index = self.position(id)?;
+        let exit = self.drive(index, Happened::Reported(report));
+        self.archive_if_asked(id, exit.is_none() && turn_has_ended(report));
+        exit
+    }
+
+    /// Puts the Session away once its Turn ends, if the person asked to archive it.
+    fn archive_if_asked(&mut self, id: &str, asked: bool) {
+        if !asked {
+            return;
+        }
+        let Some(pos) = self.archive_after_turn.iter().position(|asked| asked == id) else {
+            return;
+        };
+        self.archive_after_turn.remove(pos);
+        self.archive_now_if_idle(id);
+    }
+
+    /// Archives the Session if its Turn is no longer running.
+    fn archive_now_if_idle(&mut self, id: &str) {
+        let Some(index) = self.position(id) else {
+            return;
+        };
+        if !self.panes[index].state().in_turn() {
+            self.archive_by_id(id);
+        }
     }
 
     /// Has the Running Harness act on what `happened` in the Session at position `index`, and
@@ -517,6 +575,25 @@ impl App<'_> {
         }
     }
 
+    /// Puts the Session with id `id` away, whether or not it is on screen, unless that would lose
+    /// work. Refuses to move away from it if no other Session can take its place.
+    fn archive_by_id(&mut self, id: &str) {
+        let Some(leaving) = self.position(id) else {
+            return;
+        };
+        if let Err(error) = self.sessions.check_archive(id) {
+            self.notice(format!("not archived: {error}"));
+            return;
+        }
+        if leaving == self.shown {
+            self.move_on();
+            if self.shown == leaving {
+                return;
+            }
+        }
+        self.put_away(leaving, id);
+    }
+
     /// Acts on the end of putting away the Session with id `id`: forgets it, or if that failed,
     /// lists it again and says why.
     fn archived(&mut self, id: &str, outcome: Result<(), String>) {
@@ -642,6 +719,17 @@ fn refusal_text(refusal: &Refusal) -> String {
             format!("could not load the Skill {name}: {error}")
         }
     }
+}
+
+/// Returns whether `report` ends a Turn for good, as opposed to parking it to carry on later.
+fn turn_has_ended(report: &SessionReport) -> bool {
+    matches!(
+        report,
+        SessionReport::TurnEnded(
+            Ok(TurnEnd::Finished | TurnEnd::Truncated | TurnEnd::Refused | TurnEnd::Cancelled)
+                | Err(_)
+        )
+    )
 }
 
 /// Returns what the Running Harness is doing in `phase`, with `waiting_for` Turns still running,
@@ -1860,6 +1948,24 @@ mod tests {
         h.press('x');
         assert_eq!(*h.archived.borrow(), Vec::<String>::new());
         assert!(h.screen().contains("a Turn is running"));
+    }
+
+    #[tokio::test]
+    async fn an_archive_request_puts_the_session_away_once_its_turn_ends() {
+        let mut h = harness(Arc::new(NeverResponds));
+        h.enter("go");
+        let id = h.shown();
+        h.app.handle(Event::Session(
+            id.clone(),
+            Box::new(Event::Report(SessionReport::ArchiveRequested)),
+        ));
+        h.app.handle(Event::Session(
+            id,
+            Box::new(Event::Report(SessionReport::TurnEnded(Ok(
+                TurnEnd::Finished,
+            )))),
+        ));
+        assert_eq!(*h.archived.borrow(), ["first"]);
     }
 
     #[tokio::test]

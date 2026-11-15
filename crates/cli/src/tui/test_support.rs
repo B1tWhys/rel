@@ -10,6 +10,7 @@ use sstack::agent::{Agent, AgentConfig, AgentHandle};
 use sstack::commands::{self, Location, Scope};
 use sstack::connection::{Config, Connections, Provider, SecretStore};
 use sstack::open_session::{ReportingApprover, ReportingAsker};
+use sstack::protocol::ReportSender;
 use sstack::session::{self, AssistantEntry, SessionLog, StopReason, ToolCall, Usage};
 use sstack::tools::{Approver, Asker, SessionInfo, ToolBox, ToolContext};
 use sstack::workspace::Sandbox;
@@ -182,6 +183,7 @@ fn toolbox(
         .sandbox(Arc::new(Sandbox::disabled()))
         .approver(approver)
         .maybe_asker(asker)
+        .reports(ReportSender::new(|_| {}))
         .session_info(Arc::new(Mutex::new(SessionInfo {
             session_id: "1".into(),
             model: "scripted".into(),

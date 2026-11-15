@@ -42,7 +42,7 @@ use sstack::open_session::{
     sessions_directory, starting_session,
 };
 use sstack::open_session::{Exit, ReportingApprover, ReportingAsker};
-use sstack::protocol::SessionReport;
+use sstack::protocol::{ReportSender, SessionReport};
 use sstack::running_harness;
 use sstack::tools::{Approver, Asker};
 use sstack::workspace::{Checkout, Containers};
@@ -131,6 +131,7 @@ impl Sessions for LiveSessions<'_> {
         let asker = |id: &str| -> Option<Arc<dyn Asker>> {
             Some(Arc::new(ReportingAsker::new(report_to(id).reporter())))
         };
+        let reports = |id: &str| -> ReportSender { report_to(id).reporter() };
         let run = prepare()
             .start(start)
             .directory(&self.started_in)
@@ -138,6 +139,7 @@ impl Sessions for LiveSessions<'_> {
             .maybe_model(self.args.model.as_deref())
             .approver(approver)
             .asker(asker)
+            .reports(reports)
             .containers(self.containers.clone())
             .tools(&standard)
             .call()?;
