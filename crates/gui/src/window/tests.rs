@@ -634,7 +634,7 @@ async fn typing_into_the_prompt_and_pressing_send_starts_a_turn() {
 fn said(messages: impl IntoIterator<Item = Message>) -> Vec<Message> {
     let said = messages.into_iter().filter_map(|message| match message {
         Message::In(_, message) => Some(*message),
-        Message::Focus(_) => None,
+        Message::FocusClose(_) => None,
         message => Some(message),
     });
     said.collect()
@@ -1936,7 +1936,7 @@ async fn the_buttons_sit_beside_the_prompt_in_a_wide_session_view_and_under_it_i
     );
     let view = window.layout.focused_rect(room(area)).unwrap();
     assert!(
-        (prompt.width - view.width()).abs() < 1.0,
+        (prompt.width - (view.width() - 2.0 * PANEL_PADDING)).abs() < 1.0,
         "{prompt:?} {view:?}"
     );
 }
@@ -1976,13 +1976,13 @@ async fn nvim_learns_the_width_its_prompt_gets_as_the_buttons_move() {
             );
             messages
         });
-        let widths = said(messages.0)
+        let mut widths = said(messages.0)
             .into_iter()
             .filter_map(|message| match message {
                 Message::PromptResized(size) => Some(size.width),
                 _ => None,
             });
-        widths.last()
+        widths.next_back()
     };
 
     let wide = resized(&mut frames, &window).expect("nvim should learn its width");

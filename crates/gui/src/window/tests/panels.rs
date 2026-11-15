@@ -71,7 +71,7 @@ async fn a_click_on_a_content_panel_gives_it_focus() {
     let _ = ui.click(DRAWN).unwrap();
     let clicked: Vec<_> = ui.into_messages().collect();
     assert!(
-        matches!(clicked[..], [Message::Focus(panel)] if panel == first),
+        matches!(clicked[..], [Message::FocusClose(panel)] if panel == first),
         "{clicked:?}"
     );
     for message in clicked {

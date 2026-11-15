@@ -65,7 +65,7 @@ async fn a_sessions_list_has_a_cursor_only_while_it_has_focus_starting_on_the_hi
     let list = list(&window);
     assert_eq!(cursor_of(&window, list), None);
 
-    let _ = window.update(Message::Focus(list));
+    let _ = window.update(Message::FocusClose(list));
     assert_eq!(cursor_of(&window, list).as_deref(), Some("1"));
     let _ = pressed_in_list(&mut window, letter("k"));
     assert_eq!(cursor_of(&window, list).as_deref(), Some("3"));
@@ -87,7 +87,7 @@ async fn with_no_session_highlighted_the_cursor_starts_on_the_first_row() {
     });
     let list = list(&window);
 
-    let _ = window.update(Message::Focus(list));
+    let _ = window.update(Message::FocusClose(list));
 
     assert_eq!(cursor_of(&window, list).as_deref(), Some("2"));
 }
@@ -96,7 +96,7 @@ async fn with_no_session_highlighted_the_cursor_starts_on_the_first_row() {
 async fn j_k_and_the_arrow_keys_move_the_cursor_and_stop_at_the_ends() {
     let (_dir, mut window) = three_listed();
     let list = list(&window);
-    let _ = window.update(Message::Focus(list));
+    let _ = window.update(Message::FocusClose(list));
 
     let steps = [
         (letter("j"), "1"),
@@ -120,7 +120,7 @@ async fn j_k_and_the_arrow_keys_move_the_cursor_and_stop_at_the_ends() {
 #[tokio::test]
 async fn return_gives_focus_to_the_session_view_of_the_session_under_the_cursor() {
     let (_dir, mut window) = three_listed();
-    let _ = window.update(Message::Focus(list(&window)));
+    let _ = window.update(Message::FocusClose(list(&window)));
 
     let _ = pressed_in_list(&mut window, Key::Named(Named::Enter));
 
@@ -132,7 +132,7 @@ async fn return_shows_the_session_in_an_empty_session_view_that_had_focus_last()
     let (_dir, mut window, _) = launched(|dir, ready, _| {
         ready.stored = vec![summary(dir, "2", 30)];
     });
-    let _ = window.update(Message::Focus(list(&window)));
+    let _ = window.update(Message::FocusClose(list(&window)));
 
     let _ = pressed_in_list(&mut window, Key::Named(Named::Enter));
 
@@ -143,7 +143,7 @@ async fn return_shows_the_session_in_an_empty_session_view_that_had_focus_last()
 #[tokio::test]
 async fn return_opens_a_session_view_beside_the_one_that_had_focus_last() {
     let (_dir, mut window) = three_listed();
-    let _ = window.update(Message::Focus(list(&window)));
+    let _ = window.update(Message::FocusClose(list(&window)));
     let _ = pressed_in_list(&mut window, letter("k"));
 
     let _ = pressed_in_list(&mut window, Key::Named(Named::Enter));
@@ -164,12 +164,12 @@ async fn two_sessions_lists_keep_cursors_of_their_own() {
 
     let _ = pressed_in_list(&mut window, letter("k"));
     assert_eq!(cursor_of(&window, second).as_deref(), Some("3"));
-    let _ = window.update(Message::Focus(first));
+    let _ = window.update(Message::FocusClose(first));
     let _ = pressed_in_list(&mut window, letter("k"));
     let _ = pressed_in_list(&mut window, letter("k"));
 
     assert_eq!(cursor_of(&window, first).as_deref(), Some("2"));
-    let _ = window.update(Message::Focus(second));
+    let _ = window.update(Message::FocusClose(second));
     assert_eq!(cursor_of(&window, second).as_deref(), Some("1"));
 }
 
@@ -178,7 +178,7 @@ async fn the_cursor_stays_on_its_session_as_the_list_reorders() {
     let (_dir, mut window) = three_listed();
     let _ = window.update(Message::Show("2".into()));
     let list = list(&window);
-    let _ = window.update(Message::Focus(list));
+    let _ = window.update(Message::FocusClose(list));
     assert_eq!(cursor_of(&window, list).as_deref(), Some("2"));
     assert_eq!(window.listing().rows[0].id, "2");
 
@@ -195,7 +195,7 @@ async fn the_cursor_stays_on_its_session_as_the_list_reorders() {
 async fn the_cursor_moves_to_the_nearest_row_when_its_session_goes() {
     let (_dir, mut window) = three_listed();
     let list = list(&window);
-    let _ = window.update(Message::Focus(list));
+    let _ = window.update(Message::FocusClose(list));
     let _ = pressed_in_list(&mut window, letter("k"));
     assert_eq!(cursor_of(&window, list).as_deref(), Some("3"));
 
@@ -264,12 +264,12 @@ async fn a_plain_prompt_never_types_a_key_meant_for_a_focused_sessions_list() {
 #[tokio::test]
 async fn layout_keys_and_shortcuts_work_with_a_sessions_list_focused() {
     let (_dir, mut window) = window(vec![]);
-    let _ = window.update(Message::Focus(list(&window)));
+    let _ = window.update(Message::FocusClose(list(&window)));
 
     let new = in_list(&press(Key::Character("n".into()), Modifiers::COMMAND));
     let _ = window.update(new.expect("a shortcut"));
     assert_eq!(shape(&window), "h[list 1 new*]");
-    let _ = window.update(Message::Focus(list(&window)));
+    let _ = window.update(Message::FocusClose(list(&window)));
     let right = in_list(&press(Key::Character("l".into()), Modifiers::ALT));
     let _ = window.update(right.expect("a Layout key"));
 
@@ -284,7 +284,7 @@ async fn the_list_scrolls_to_keep_the_cursor_in_view() {
     });
     let mut frames = Frames::new(iced::Point::ORIGIN);
     frames.resize(iced::Size::new(480.0, 320.0));
-    let _ = window.update(Message::Focus(list(&window)));
+    let _ = window.update(Message::FocusClose(list(&window)));
     let scrolled = |frames: &mut Frames, window: &Window| {
         let (_, remembered) = frames.frame(window, |_, _, _| Vec::new());
         remembered.list.expect("the Sessions List should be drawn")
@@ -319,7 +319,7 @@ async fn the_row_under_the_cursor_is_drawn_apart_from_the_others() {
     let (_dir, mut window) = listed_after(0, 0);
     let mut frames = Frames::new(iced::Point::ORIGIN);
     frames.resize(iced::Size::new(480.0, 320.0));
-    let _ = window.update(Message::Focus(list(&window)));
+    let _ = window.update(Message::FocusClose(list(&window)));
 
     let on_highlighted = frames.picture(&window);
     let _ = pressed_in_list(&mut window, letter("k"));

@@ -135,8 +135,8 @@ async fn an_empty_session_view_opens_beside_the_session_view_that_had_focus_last
     let (_dir, mut window) = window(vec![]);
     start_new(&mut window);
     let first = window.panel_of("1").unwrap();
-    let _ = window.update(Message::Focus(first));
-    let _ = window.update(Message::Focus(list(&window)));
+    let _ = window.update(Message::FocusClose(first));
+    let _ = window.update(Message::FocusClose(list(&window)));
 
     let _ = window.update(Message::NewSession);
 
@@ -157,7 +157,7 @@ async fn with_no_session_view_an_empty_session_view_opens_beside_the_focused_pan
 async fn an_empty_session_view_takes_the_connection_of_the_session_that_had_focus_last() {
     let (_dir, mut window) = window(vec![]);
     let _ = window.update(Message::SwitchConnection("openai".into()));
-    let _ = window.update(Message::Focus(list(&window)));
+    let _ = window.update(Message::FocusClose(list(&window)));
 
     let _ = window.update(Message::NewSession);
     assert_eq!(unstarted_ref(&window).connection, "openai");
@@ -353,7 +353,7 @@ async fn a_session_chosen_in_a_sessions_list_opens_beside_a_session_view_that_ha
     let (_dir, mut window) = with_second_stored();
     let _ = window.update(Message::NewSession);
     let first = window.panel_of("1").unwrap();
-    let _ = window.update(Message::Focus(first));
+    let _ = window.update(Message::FocusClose(first));
 
     chosen_in_list(&mut window, "2");
 
@@ -366,7 +366,7 @@ async fn a_session_with_a_session_view_is_given_focus_from_an_empty_session_view
     let _ = window.update(Message::NewSession);
     let empty = window.recent_unstarted().unwrap();
     let first = window.panel_of("1").unwrap();
-    let _ = window.update(Message::Focus(first));
+    let _ = window.update(Message::FocusClose(first));
 
     let _ = from(&mut window, empty, Message::Show("1".into()));
 
@@ -379,7 +379,7 @@ async fn a_session_chosen_in_an_empty_session_view_is_shown_there() {
     let _ = window.update(Message::NewSession);
     let empty = window.recent_unstarted().unwrap();
     let first = window.panel_of("1").unwrap();
-    let _ = window.update(Message::Focus(first));
+    let _ = window.update(Message::FocusClose(first));
 
     let _ = from(&mut window, empty, Message::Show("2".into()));
 
@@ -429,10 +429,10 @@ async fn a_first_prompt_while_quitting_is_refused_in_the_empty_session_view() {
     let _ = window.update(Message::NewSession);
     let empty = window.recent_unstarted().unwrap();
     let first = window.panel_of("1").unwrap();
-    let _ = window.update(Message::Focus(first));
+    let _ = window.update(Message::FocusClose(first));
     let _ = send(&mut window, "go");
     let _ = send(&mut window, "/quit");
-    let _ = window.update(Message::Focus(empty));
+    let _ = window.update(Message::FocusClose(empty));
 
     let _ = send(&mut window, "hello");
 

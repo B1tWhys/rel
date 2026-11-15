@@ -384,7 +384,7 @@ async fn archiving_does_nothing_unless_a_session_view_has_focus() {
     let (_dir, mut window, done) = window_with(vec![], |_, _| {});
     let (list, _) = window.layout.contents()[0];
 
-    let _ = window.update(Message::Focus(list));
+    let _ = window.update(Message::FocusClose(list));
     let _ = window.update(Message::Archive);
 
     assert_eq!(done.borrow().archived.len(), 0);

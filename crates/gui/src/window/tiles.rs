@@ -41,8 +41,14 @@ pub struct Tiles<'a, Message> {
     released: Option<Box<dyn Fn() -> Message + 'a>>,
 }
 
-/// How thick the outline of the focused Panel is, in logical pixels.
-const OUTLINE_WIDTH: f32 = 2.0;
+/// How thick the outline of the focused Panel is, in logical pixels. The window places the
+/// outline this far outside the Panel, so its inner edge sits on the Panel's edge.
+pub(super) const OUTLINE_WIDTH: f32 = 1.0;
+
+/// How round the corners of the outline of the focused Panel are, in logical pixels. The outline
+/// is [`OUTLINE_WIDTH`] thick and sits outside the Panel, so its corners are that much rounder
+/// than the Panel's.
+const OUTLINE_RADIUS: f32 = crate::theme::CORNER_RADIUS + OUTLINE_WIDTH;
 
 /// How the person drags the borders between Panels, as [`Tiles::resizable`] describes it.
 struct Resizing<'a, Message> {
@@ -226,7 +232,7 @@ impl<'a, Message> Tiles<'a, Message> {
             border: iced::Border {
                 color: theme.palette().primary,
                 width: OUTLINE_WIDTH,
-                radius: 0.0.into(),
+                radius: OUTLINE_RADIUS.into(),
             },
             ..renderer::Quad::default()
         })
@@ -387,6 +393,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Tiles<'_, Message> {
         let panels = self.panels.iter().zip(&tree.children);
         let interactions = panels
             .zip(layout.children())
+            .filter(|&((_, _), layout)| on_show(layout))
             .map(|((panel, tree), layout)| {
                 panel
                     .as_widget()
@@ -426,14 +433,22 @@ impl<Message> Widget<Message, Theme, Renderer> for Tiles<'_, Message> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        overlay::from_children(
-            &mut self.panels,
-            tree,
-            layout,
-            renderer,
-            viewport,
-            translation,
-        )
+        let overlays = self
+            .panels
+            .iter_mut()
+            .zip(&mut tree.children)
+            .zip(layout.children())
+            .filter_map(|((panel, tree), layout)| {
+                if on_show(layout) {
+                    panel
+                        .as_widget_mut()
+                        .overlay(tree, layout, renderer, viewport, translation)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        (!overlays.is_empty()).then(|| overlay::Group::with_children(overlays).overlay())
     }
 }
 

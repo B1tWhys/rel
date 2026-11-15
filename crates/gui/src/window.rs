@@ -50,7 +50,7 @@ use sstack::running_harness::{InSession, Phase, RunningHarness};
 use sstack::session::{SessionSummary, window_title};
 use sstack::vim::VimEvent;
 use sstack::workspace::Checkout;
-use tiles::Tiles;
+use tiles::{OUTLINE_WIDTH, Tiles};
 
 use crate::asked::Controls;
 use crate::layout::{Border, Layout, PanelId, Placed, Point, Rect, Room, Saved};
@@ -69,9 +69,13 @@ const FOLLOW_SLACK: f32 = 1.0;
 /// Space between the parts of the window, and around them, in logical pixels.
 const SPACING: f32 = 10.0;
 
-/// How far outside the focused Panel the outer edge of its outline is, in logical pixels. Less
-/// than half of [`SPACING`], so the outline stays clear of the Panel beside it.
-const OUTSET: f32 = 4.0;
+/// The room between a Content Panel's edge and what it shows, in logical pixels. It keeps the
+/// content clear of the panel's rounded corners.
+const PANEL_PADDING: f32 = SPACING;
+
+/// How far outside the focused Panel the outer edge of its outline is, in logical pixels. It
+/// matches [`OUTLINE_WIDTH`], so the outline's inner edge sits on the Panel's edge.
+const OUTSET: f32 = OUTLINE_WIDTH;
 
 /// The narrowest the prompt may be beside its buttons, in logical pixels. It fits about 25
 /// characters, few enough that a Session View a third of a laptop screen wide keeps one row,
@@ -268,8 +272,9 @@ pub enum Message {
     /// Something happened in this Content Panel. Unless it only reports how the Panel is laid
     /// out or scrolled, or is a Layout key, the Panel takes focus before the window acts on it.
     In(PanelId, Box<Message>),
-    /// The person clicked on this Content Panel, which gives it focus.
-    Focus(PanelId),
+    /// The person clicked on this Content Panel, which gives it focus and closes any open menu
+    /// in it.
+    FocusClose(PanelId),
     /// The person clicked a tab, which gives focus to this Content Panel, the one that had
     /// focus last in the child the tab stands for, and so brings that child on show.
     Tab(PanelId),
@@ -502,8 +507,9 @@ impl Window {
     fn act(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::In(panel, message) => self.within(panel, *message),
-            Message::Focus(panel) => {
+            Message::FocusClose(panel) => {
                 self.layout.focus(panel);
+                self.set_menu(Menu::Closed);
                 Task::none()
             }
             Message::Tab(panel) => {
@@ -842,8 +848,14 @@ impl Window {
                 Content::SessionView(viewing) => self.session_view(panel, viewing),
                 Content::EmptySessionView(unstarted) => self.empty_session_view(panel, unstarted),
             };
-            let within = drawn.map(move |message| Message::In(panel, Box::new(message)));
-            let focusing = mouse_area(within).on_press(Message::Focus(panel));
+            let drawn = container(drawn)
+                .style(crate::theme::content_panel)
+                .padding(PANEL_PADDING)
+                .width(Fill)
+                .height(Fill);
+            let within =
+                Element::from(drawn).map(move |message| Message::In(panel, Box::new(message)));
+            let focusing = mouse_area(within).on_press(Message::FocusClose(panel));
             (panel, focusing.into())
         });
         let bars = self.layout.tab_panels().into_iter();

@@ -40,7 +40,7 @@ const DANGER: Color = color!(0xff7b7b);
 const MUTED_FADE: f32 = 0.7;
 
 /// How round the corners of a panel are, in logical pixels.
-const CORNER_RADIUS: f32 = 4.0;
+pub(crate) const CORNER_RADIUS: f32 = 4.0;
 
 /// How much lighter a panel-colored button turns while the pointer is over it, as a fraction
 /// toward white.
@@ -69,6 +69,22 @@ pub fn panel(_: &Theme) -> container::Style {
         .background(pair.color)
         .color(pair.text)
         .border(Border::default().rounded(CORNER_RADIUS))
+}
+
+/// Returns the style of a Content Panel: a rounded card that fills its room in the Layout. Its
+/// background is nearer the window's than [`panel`] is, so the smaller panels drawn on it keep
+/// their edge.
+pub fn content_panel(_: &Theme) -> container::Style {
+    let pair = Pair::new(content_panel_color(), TEXT);
+    container::Style::default()
+        .background(pair.color)
+        .color(pair.text)
+        .border(Border::default().rounded(CORNER_RADIUS))
+}
+
+/// Returns the background of a Content Panel, as [`content_panel`] draws it.
+fn content_panel_color() -> Color {
+    mix(SURFACE, BACKGROUND, 0.45)
 }
 
 /// Returns the style of an open menu: a panel with an edge in the main color, so that it stands
@@ -147,6 +163,7 @@ mod tests {
             (TEXT, BACKGROUND),
             (TEXT, PRIMARY),
             (TEXT, SURFACE),
+            (TEXT, content_panel_color()),
             (TEXT, deviate(SURFACE, HOVER_LIFT)),
             (muted_color(), BACKGROUND),
             (DANGER, BACKGROUND),
