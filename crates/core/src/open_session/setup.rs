@@ -500,9 +500,11 @@ pub fn starting_scratch_session<'a>(
     resume: Option<&'a str>,
     stored: &'a [SessionSummary],
 ) -> Start<'a> {
+    // Session ids sort by age, so among paths in one directory the greatest is the newest.
     let unused = stored
         .iter()
-        .find(|summary| summary.first_prompt.is_none() && summary.name.is_none())
+        .filter(|summary| summary.first_prompt.is_none() && summary.name.is_none())
+        .max_by(|a, b| a.path.cmp(&b.path))
         .and_then(|summary| summary.path.file_stem()?.to_str());
     resume
         .or(unused)
@@ -914,12 +916,17 @@ mod tests {
 
     #[test]
     fn scratch_sessions_reuse_the_newest_blank_one_or_start_new() {
-        let stored = [summary("1", Some("hello")), summary("2", None)];
-        let spoken = &stored[..1];
+        // The blank Sessions are listed out of order, as a directory read may list them.
+        let stored = [
+            summary("2", None),
+            summary("1", Some("hello")),
+            summary("3", None),
+        ];
+        let spoken = &stored[1..2];
 
         assert_eq!(
             starting_scratch_session(None, &stored),
-            Start::ResumeScratch("2")
+            Start::ResumeScratch("3")
         );
         assert_eq!(starting_scratch_session(None, spoken), Start::NewScratch);
         assert_eq!(
