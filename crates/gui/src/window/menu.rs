@@ -27,8 +27,20 @@ const MARK_WIDTH: f32 = 18.0;
 
 /// Which menu of a Content Panel is open. A Sessions List opens only the list of Panel Types.
 ///
-/// The Panel Types, Session and Connection menus each open from closed and give way to one
-/// another. Renaming is a part of the Session menu. Close goes back to Closed from any part.
+/// ```text
+///               PanelTypes                Toggle
+///   PanelTypes <----------> Closed <------------> Session
+///                           ^  ^                     |
+///              Connections  |  |                     | Rename
+///  Connections <------------+  |                     v
+///                              +----- Toggle ---- Renaming <--+
+///                                                     |       | RenameEdited
+///                                                     +-------+
+///
+///  An event whose menu is open closes it, and sent while another menu is open it switches
+///  straight there. Rename opens Renaming from anywhere, Close goes back to Closed from
+///  anywhere, and RenameEdited outside Renaming changes nothing.
+/// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Menu {
     /// Nothing is open, and only the bar shows.
