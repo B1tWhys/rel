@@ -925,7 +925,8 @@ impl Window {
                 .style(crate::theme::content_panel)
                 .padding(PANEL_PADDING)
                 .width(Fill)
-                .height(Fill);
+                .height(Fill)
+                .clip(true);
             let within =
                 Element::from(drawn).map(move |message| Message::In(panel, Box::new(message)));
             let focusing = mouse_area(within).on_press(Message::FocusClose(panel));

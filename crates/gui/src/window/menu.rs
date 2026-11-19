@@ -8,6 +8,7 @@
 //! opens an Empty Session View. One menu is open at a time.
 
 use iced::alignment::Vertical;
+use iced::widget::text::Wrapping;
 use iced::widget::{
     Column, Id, Row, Text, button, column, container, row, space, text, text_input,
 };
@@ -196,6 +197,7 @@ fn bar(items: Row<'_, Message>) -> Element<'_, Message> {
         .style(theme::panel)
         .width(Fill)
         .padding([SPACING / 2.0, SPACING])
+        .clip(true)
         .into()
 }
 
@@ -212,9 +214,12 @@ fn type_button(current: PanelType, menu: &Menu) -> Element<'static, Message> {
 /// Draws a button in a bar that opens a part of the menu by sending `message`, drawn as pressed
 /// while that part is `open`.
 fn opener(label: &str, open: bool, message: Message) -> Element<'_, Message> {
-    let label = row![text(label), Text::from(Icon::ChevronDown)]
-        .spacing(SPACING / 2.0)
-        .align_y(Vertical::Center);
+    let label = row![
+        text(label).wrapping(Wrapping::None),
+        Text::from(Icon::ChevronDown)
+    ]
+    .spacing(SPACING / 2.0)
+    .align_y(Vertical::Center);
     let style = if open { button::primary } else { theme::quiet };
     button(label).style(style).on_press(message).into()
 }

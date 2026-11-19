@@ -9,9 +9,11 @@ use iced::mouse::{self, ScrollDelta};
 use iced_test::{Simulator, runtime, simulator};
 use serde_json::json;
 use sstack::connection::scripted::{Scripted, ScriptedProvider};
+use sstack::connection::{Config, Connections, SecretStore};
 use sstack::open_session::SessionState;
 use sstack::protocol::{AgentEvent, ApprovalRequest, Reply, ToolCallSummary, TurnEnd, Verdict};
 use sstack::session::{Entry, Naming, StopReason, ToolCall};
+use sstack::vim::{VimEvent, VimMode, VimState};
 use tempfile::TempDir;
 
 use super::*;
@@ -1959,6 +1961,146 @@ const WIDE: iced::Size = iced::Size::new(1024.0, 768.0);
 /// A window size whose Session View, beside the Sessions List, is too narrow for the prompt
 /// and its buttons on one row.
 const NARROW: iced::Size = iced::Size::new(400.0, 768.0);
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "window sizes in tests are small and whole"
+)]
+#[tokio::test]
+async fn a_narrow_panel_clips_what_overflows_it() {
+    let (_dir, mut window) = vim::vim_window(vec![]);
+    let key = window.recent_prompt().and_then(Input::vim_key);
+    let state = VimState {
+        text: "M".repeat(300),
+        cursor: 0,
+        mode: VimMode::Insert,
+        selection: Vec::new(),
+        line_numbers: Vec::new(),
+        cmdline: None,
+        message: None,
+    };
+    let _ = window.update(Message::Vim(
+        key.expect("the window should type into nvim"),
+        VimEvent::State(state),
+    ));
+
+    let mut frames = Frames::new(iced::Point::ORIGIN);
+    frames.resize(NARROW);
+    let picture = frames.picture(&window);
+    let width = NARROW.width as usize;
+    let pixel = |x: usize, y: usize| {
+        let at = (y * width + x) * 4;
+        [
+            picture[at],
+            picture[at + 1],
+            picture[at + 2],
+            picture[at + 3],
+        ]
+    };
+    let background = pixel(1, 1);
+
+    let area = Rect::new(
+        euclid::Point2D::new(0.0, 0.0),
+        euclid::Size2D::new(NARROW.width - 2.0 * SPACING, NARROW.height - 2.0 * SPACING),
+    );
+    let panel = window.layout.focused_rect(room(area)).unwrap();
+    let right = (SPACING + panel.origin.x + panel.size.width) as usize;
+    let top = (SPACING + panel.origin.y) as usize;
+    let height = panel.size.height as usize;
+
+    for y in top + 6..top + height - 6 {
+        for x in right + 4..right + 8 {
+            assert_eq!(
+                pixel(x, y),
+                background,
+                "the gap right of the panel should stay background at ({x}, {y})"
+            );
+        }
+    }
+}
+
+/// A Connection name long enough to overflow a narrow bar, to prove the bar clips it.
+const LONG_CONNECTION: &str = "a very long connection name that spills out of the bar";
+
+/// A keyring that has a secret for every Connection name a test asks for.
+struct AnyKey;
+
+impl SecretStore for AnyKey {
+    fn get(&self, _name: &str) -> Option<String> {
+        Some("test-key".into())
+    }
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "window sizes in tests are small and whole"
+)]
+#[tokio::test]
+async fn the_top_bar_clips_what_overflows_it() {
+    let dir = TempDir::new().unwrap();
+    let mut ready = readied(dir.path(), vec![], &[]);
+    let run = first_run(&mut ready);
+    run.connections = Connections::builder()
+        .config(Config::default())
+        .current(LONG_CONNECTION.into())
+        .log(run.session.clone())
+        .main(
+            run.session
+                .parent()
+                .expect("the session is in a directory")
+                .to_path_buf(),
+        )
+        .keyring(Arc::new(AnyKey))
+        .build();
+    let window = Window::open(ready);
+
+    let size = iced::Size::new(300.0, 768.0);
+    let mut ui =
+        iced_test::Simulator::with_size(iced_test::core::Settings::default(), size, window.view());
+    let label = ui
+        .find(LONG_CONNECTION)
+        .expect("the Connection should be shown in the bar")
+        .bounds();
+    assert!(
+        label.height < 30.0,
+        "the Connection name should stay on one line: {label:?}"
+    );
+
+    let mut frames = Frames::new(iced::Point::ORIGIN);
+    frames.resize(size);
+    let picture = frames.picture(&window);
+    let width = size.width as usize;
+    let pixel = |x: usize, y: usize| {
+        let at = (y * width + x) * 4;
+        [
+            picture[at],
+            picture[at + 1],
+            picture[at + 2],
+            picture[at + 3],
+        ]
+    };
+
+    let area = Rect::new(
+        euclid::Point2D::new(0.0, 0.0),
+        euclid::Size2D::new(size.width - 2.0 * SPACING, size.height - 2.0 * SPACING),
+    );
+    let panel = window.layout.focused_rect(room(area)).unwrap();
+    let right = (SPACING + panel.origin.x + panel.size.width) as usize;
+    let top = (SPACING + panel.origin.y) as usize;
+    let panel_color = pixel(right - 5, top + 200);
+
+    for y in top + 20..top + 40 {
+        for x in right - 9..right {
+            assert_eq!(
+                pixel(x, y),
+                panel_color,
+                "the margin right of the bar should stay panel-colored at ({x}, {y})"
+            );
+        }
+    }
+}
 
 /// Returns where `frames` draw the prompt of `window` and the words of its Send button.
 fn prompt_and_send(frames: &mut Frames, window: &Window) -> (iced::Rectangle, iced::Rectangle) {
