@@ -9,7 +9,7 @@
 
 use iced::theme::Palette;
 use iced::theme::palette::{Pair, deviate, mix};
-use iced::widget::{button, container, text};
+use iced::widget::{button, container, scrollable, text};
 use iced::{Border, Color, Theme, color};
 use sstack::protocol::SpanKind;
 
@@ -86,6 +86,46 @@ pub fn content_panel(_: &Theme) -> container::Style {
 /// Returns the background of a Content Panel, as [`content_panel`] draws it.
 fn content_panel_color() -> Color {
     mix(SURFACE, BACKGROUND, 0.45)
+}
+
+/// Returns the style of a scrollbar: iced's own, but drawn in the palette's violet instead of
+/// the green iced derives from the near-black background. The scroller takes the main color, as
+/// buttons do, and its rail takes the Content Panel's background, so the rail disappears into the
+/// Panel the scrollbar sits in.
+pub fn scrollbar(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
+    let palette = theme.extended_palette();
+    let (vertical_hovered, horizontal_hovered) = match status {
+        scrollable::Status::Hovered {
+            is_vertical_scrollbar_hovered,
+            is_horizontal_scrollbar_hovered,
+            ..
+        } => (
+            is_vertical_scrollbar_hovered,
+            is_horizontal_scrollbar_hovered,
+        ),
+        scrollable::Status::Active { .. } | scrollable::Status::Dragged { .. } => (false, false),
+    };
+    let rail = |rail: scrollable::Rail, hovered: bool| {
+        let scroller = if hovered {
+            palette.primary.strong.color
+        } else {
+            palette.primary.base.color
+        };
+        scrollable::Rail {
+            background: Some(content_panel_color().into()),
+            scroller: scrollable::Scroller {
+                background: scroller.into(),
+                ..rail.scroller
+            },
+            ..rail
+        }
+    };
+    let style = scrollable::default(theme, status);
+    scrollable::Style {
+        vertical_rail: rail(style.vertical_rail, vertical_hovered),
+        horizontal_rail: rail(style.horizontal_rail, horizontal_hovered),
+        ..style
+    }
 }
 
 /// Returns the style of an open menu: a panel with an edge in the main color, so that it stands
@@ -271,6 +311,52 @@ mod tests {
         let palette = theme.extended_palette();
         for pair in [palette.background.base, palette.primary.base] {
             assert_eq!(pair.text, TEXT);
+        }
+    }
+
+    #[test]
+    fn scrollbars_are_violet_in_every_state() {
+        let theme = theme();
+        let palette = theme.extended_palette();
+        let states = [
+            (
+                scrollable::Status::Active {
+                    is_horizontal_scrollbar_disabled: false,
+                    is_vertical_scrollbar_disabled: false,
+                },
+                palette.primary.base.color,
+                palette.primary.base.color,
+            ),
+            (
+                scrollable::Status::Hovered {
+                    is_horizontal_scrollbar_hovered: false,
+                    is_vertical_scrollbar_hovered: true,
+                    is_horizontal_scrollbar_disabled: false,
+                    is_vertical_scrollbar_disabled: false,
+                },
+                palette.primary.strong.color,
+                palette.primary.base.color,
+            ),
+            (
+                scrollable::Status::Dragged {
+                    is_horizontal_scrollbar_dragged: false,
+                    is_vertical_scrollbar_dragged: true,
+                    is_horizontal_scrollbar_disabled: false,
+                    is_vertical_scrollbar_disabled: false,
+                },
+                palette.primary.base.color,
+                palette.primary.base.color,
+            ),
+        ];
+        for (status, vertical, horizontal) in states {
+            let style = scrollbar(&theme, status);
+            for (rail, scroller) in [
+                (style.vertical_rail, vertical),
+                (style.horizontal_rail, horizontal),
+            ] {
+                assert_eq!(rail.background, Some(content_panel_color().into()));
+                assert_eq!(rail.scroller.background, scroller.into());
+            }
         }
     }
 }

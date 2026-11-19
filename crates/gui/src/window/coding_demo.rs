@@ -67,6 +67,7 @@ fn file(lines: &[CodeLine]) -> Element<'_, Message> {
         horizontal: scrollable::Scrollbar::default(),
     };
     scrollable(drawn)
+        .style(theme::scrollbar)
         .direction(both)
         .width(Fill)
         .height(Fill)
