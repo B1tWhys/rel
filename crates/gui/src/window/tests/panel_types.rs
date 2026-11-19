@@ -193,6 +193,16 @@ async fn a_sessions_list_changed_to_a_session_view_is_an_empty_one_like_new_open
 }
 
 #[tokio::test]
+async fn a_content_panel_changed_to_build_info_shows_the_build_info_panel() {
+    let (_dir, mut window) = window(vec![]);
+    let list = list(&window);
+
+    change(&mut window, list, PanelType::BuildInfo);
+
+    assert_eq!(shape(&window), "h[build-info* 1]");
+}
+
+#[tokio::test]
 async fn a_panel_type_chosen_from_the_dropdown_changes_the_content_panel() {
     let (_dir, mut window) = window(vec![]);
     window.layout.close(list(&window));

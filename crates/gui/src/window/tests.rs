@@ -2244,3 +2244,17 @@ async fn nvim_learns_the_width_its_prompt_gets_as_the_buttons_move() {
 
     assert!(narrow < wide, "{narrow} should be less than {wide}");
 }
+
+#[tokio::test]
+async fn a_build_info_session_link_names_the_open_session() {
+    let (dir, mut window) = window(vec![]);
+    let summary = sessions::summary(dir.path(), "7", 10);
+    window.views.push(TrackedSession::stored(summary));
+
+    let link = window
+        .build_info_session_link("7")
+        .expect("Session 7 is open");
+
+    assert_eq!(link.id, "7");
+    assert_eq!(link.name, "session 7");
+}

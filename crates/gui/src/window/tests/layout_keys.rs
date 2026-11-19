@@ -28,6 +28,7 @@ fn describe(window: &Window, panel: &Panel<Content>) -> String {
             Place::MainCheckout => "new-main".to_owned(),
         },
         Node::Content(Content::CodingDemo(_)) => "demo".to_owned(),
+        Node::Content(Content::BuildInfo(_)) => "build-info".to_owned(),
         Node::Children { kind, children } => {
             let inside: Vec<String> = children
                 .iter()

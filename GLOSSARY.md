@@ -111,7 +111,7 @@ A Panel with no children, which shows one thing of its Panel Type. The person ca
 _Avoid_: Leaf, editor
 
 **Panel Type**:
-The kind of thing a Content Panel shows: a Sessions List or a Session View.
+The kind of thing a Content Panel shows: a Sessions List, a Session View, a Coding Demo or a Build Info.
 _Avoid_: Panel kind, editor type
 
 **Sessions List**:
@@ -125,6 +125,14 @@ _Avoid_: Session panel, session tab
 **Empty Session View**:
 A Session View with no Session yet. It gets one when the person submits a first prompt in it, which starts a Session, or chooses an existing Session from the list it shows.
 _Avoid_: Blank session, new session view, placeholder
+
+**Coding Demo**:
+The Panel Type that shows one file from the Session on screen's Workspace, as a testbed for the code display.
+_Avoid_: Code viewer, file viewer
+
+**Build Info**:
+The Panel Type that shows which build of sstack is running and where it was built from.
+_Avoid_: About panel, version panel
 
 ### Tools
 

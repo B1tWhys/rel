@@ -57,6 +57,20 @@ async fn each_tab_is_named_after_what_its_content_panel_shows() {
 }
 
 #[tokio::test]
+async fn a_build_info_tab_is_named_after_the_panel_type() {
+    let (_dir, mut window) = window(vec![]);
+    let list = list(&window);
+    let _ = window.update(Message::In(
+        list,
+        Box::new(Message::ChangePanelType(PanelType::BuildInfo)),
+    ));
+    pressed(&mut window, [LayoutKey::Arrange(Kind::Tabs)]);
+
+    let untitled = sstack::session::listed_name(None);
+    assert_eq!(words(&window, list), ["Build Info", untitled.as_str()]);
+}
+
+#[tokio::test]
 async fn a_tab_holding_several_panels_is_named_after_the_one_with_focus_last_and_counts_the_rest() {
     let (_dir, mut window) = three_tabs();
     pressed(&mut window, [LayoutKey::Focus(Direction::Left)]);

@@ -21,6 +21,50 @@ pub struct Binary {
     pub name: &'static str,
 }
 
+/// What a Running Harness can say about the build it is: the binary that is running, the
+/// checkout it was built from, the Session whose worktree that was if any, and the build's
+/// profile and version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildInfo {
+    /// The binary the build produced.
+    pub binary: Binary,
+    /// The checkout of the Harness Source the binary was built from. It may be a Session's
+    /// worktree.
+    pub source: PathBuf,
+    /// The Session whose worktree `source` is, if it is one.
+    pub session_id: Option<String>,
+    /// The cargo profile the binary was built with: `dev` for a debug build, `release`
+    /// otherwise.
+    pub profile: &'static str,
+    /// The version of the Harness Source the binary was built from.
+    pub version: &'static str,
+}
+
+/// Returns what the build of `binary` says about itself, as far as the source directory it was
+/// built from tells.
+#[must_use]
+pub fn build_info(binary: Binary) -> BuildInfo {
+    from_source(binary, source_dir())
+}
+
+/// Returns what [`build_info`] does for a binary built from `source`.
+fn from_source(binary: Binary, source: PathBuf) -> BuildInfo {
+    let session_id = workspace::main_checkout_of(&source)
+        .and_then(|_| source.file_name())
+        .map(|name| name.to_string_lossy().into_owned());
+    BuildInfo {
+        binary,
+        source,
+        session_id,
+        profile: if cfg!(debug_assertions) {
+            "dev"
+        } else {
+            "release"
+        },
+        version: env!("CARGO_PKG_VERSION"),
+    }
+}
+
 /// Returns the checkout of the Harness Source this code was built from, which every binary in it
 /// shares. It may be a Session's worktree.
 fn source_dir() -> PathBuf {
@@ -179,6 +223,48 @@ mod tests {
     fn this_test_binary_is_built_from_the_harness_source() {
         assert!(source_dir().join("Cargo.toml").exists());
         assert!(source_dir().join("crates/core").is_dir());
+    }
+
+    #[test]
+    fn build_information_names_the_binary_and_this_source() {
+        let binary = Binary {
+            package: "sstack-gui",
+            name: "sstack-gui",
+        };
+        let info = build_info(binary);
+
+        assert_eq!(info.binary, binary);
+        assert!(info.source.join("Cargo.toml").exists());
+        assert_ne!(info.version, "");
+    }
+
+    #[test]
+    fn build_information_recognizes_a_sessions_worktree() {
+        let home = tempfile::tempdir().unwrap();
+        let worktree = workspace::worktree_path(home.path(), "7");
+        let binary = Binary {
+            package: "sstack",
+            name: "sstack",
+        };
+        let info = from_source(binary, worktree.clone());
+
+        assert_eq!(info.source, worktree);
+        assert_eq!(info.session_id.as_deref(), Some("7"));
+    }
+
+    #[test]
+    fn build_information_has_no_session_outside_a_worktree() {
+        let source = PathBuf::from("/projects/main");
+        let info = from_source(
+            Binary {
+                package: "sstack",
+                name: "sstack",
+            },
+            source.clone(),
+        );
+
+        assert_eq!(info.source, source);
+        assert_eq!(info.session_id, None);
     }
 
     #[test]

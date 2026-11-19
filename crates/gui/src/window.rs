@@ -5,6 +5,7 @@
 //! that had focus last. If that is an Empty Session View, no Session is on screen, and what the
 //! person types and chooses goes to the Empty Session View instead.
 
+mod build_info;
 mod coding_demo;
 mod content;
 mod input;
@@ -125,6 +126,9 @@ const SESSIONS_TAB: &str = "Sessions";
 
 /// What the tab of a `CodingDemo` says.
 const DEMO_TAB: &str = "Coding Demo";
+
+/// What the tab of a Build Info panel says.
+const BUILD_INFO_TAB: &str = "Build Info";
 
 /// How often the Sessions List redraws how long each Session has waited.
 const TICK: Duration = Duration::from_secs(1);
@@ -631,7 +635,7 @@ impl Window {
                 Some(&self.views[self.position(&viewing.session)?].prompt)
             }
             Content::EmptySessionView(unstarted) => Some(&unstarted.prompt),
-            Content::SessionsList(_) | Content::CodingDemo(_) => None,
+            Content::SessionsList(_) | Content::CodingDemo(_) | Content::BuildInfo(_) => None,
         }
     }
 
@@ -829,6 +833,7 @@ impl Window {
             PanelType::SessionsList => Content::sessions_list(),
             PanelType::SessionView => self.unstarted_content(Place::Worktree),
             PanelType::CodingDemo => Content::coding_demo(),
+            PanelType::BuildInfo => Content::build_info(),
         };
         if let Some(shown) = self.layout.content_mut(panel) {
             *shown = content;
@@ -931,12 +936,17 @@ impl Window {
         if self.layout.root().is_none() {
             return container(text(EMPTY)).center(Fill).into();
         }
+        let build_session = sstack::running_harness::build_info(crate::HARNESS)
+            .session_id
+            .as_deref()
+            .and_then(|id| self.build_info_session_link(id));
         let panels = self.layout.contents().into_iter().map(|(panel, content)| {
             let drawn = match content {
                 Content::SessionsList(listed) => sessions_list::view(self.listing(), listed, panel),
                 Content::SessionView(viewing) => self.session_view(panel, viewing),
                 Content::EmptySessionView(unstarted) => self.empty_session_view(panel, unstarted),
                 Content::CodingDemo(demo) => coding_demo::view(demo),
+                Content::BuildInfo(panel) => build_info::view(panel, build_session.as_ref()),
             };
             let drawn = container(drawn)
                 .style(crate::theme::content_panel)
@@ -999,6 +1009,16 @@ impl Window {
         tabs.collect()
     }
 
+    /// Returns the link a Build Info panel shows for the Session with id `id`, if this window has
+    /// it open. The name is the one the Sessions List shows.
+    fn build_info_session_link(&self, id: &str) -> Option<build_info::SessionLink> {
+        let index = self.position(id)?;
+        Some(build_info::SessionLink {
+            id: id.to_owned(),
+            name: self.views[index].listed_name(),
+        })
+    }
+
     /// Returns what the Content Panel `panel` is called on a tab: a Session View's Session
     /// Name as the Sessions List shows it, or the name of its Panel Type for any other.
     fn panel_name(&self, panel: PanelId) -> String {
@@ -1009,6 +1029,7 @@ impl Window {
             ),
             Some(Content::EmptySessionView(_)) => NEW_SESSION_TAB.to_owned(),
             Some(Content::CodingDemo(_)) => DEMO_TAB.to_owned(),
+            Some(Content::BuildInfo(_)) => BUILD_INFO_TAB.to_owned(),
             _ => SESSIONS_TAB.to_owned(),
         }
     }

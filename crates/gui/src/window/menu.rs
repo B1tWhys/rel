@@ -195,6 +195,15 @@ pub fn demo_bar(menu: &Menu) -> Element<'static, Message> {
     ])
 }
 
+/// Draws the bar across the top of a Build Info panel, with `menu` open in it: only the Panel
+/// Type dropdown, since the panel has nothing else to offer.
+pub fn build_info_bar(menu: &Menu) -> Element<'static, Message> {
+    bar(row![
+        type_button(PanelType::BuildInfo, menu),
+        space::horizontal()
+    ])
+}
+
 /// Draws `items` as a bar across the top of a Content Panel.
 fn bar(items: Row<'_, Message>) -> Element<'_, Message> {
     let items = items.spacing(SPACING / 2.0).align_y(Vertical::Center);
@@ -251,6 +260,12 @@ pub fn list_dropdown(menu: &Menu) -> Element<'static, Message> {
 /// list of Panel Types, or empty space that keeps its place in the window.
 pub fn demo_dropdown(menu: &Menu) -> Element<'static, Message> {
     types_or_space(menu, PanelType::CodingDemo)
+}
+
+/// Draws whatever part of a Build Info panel's menu is open, to hang from the bar over the
+/// facts: the list of Panel Types, or empty space that keeps its place in the window.
+pub fn build_info_dropdown(menu: &Menu) -> Element<'static, Message> {
+    types_or_space(menu, PanelType::BuildInfo)
 }
 
 /// Draws the list of Panel Types if `menu` has it open in the Content Panel whose Panel Type is
@@ -444,6 +459,7 @@ mod tests {
             (PanelType::SessionsList, list_dropdown(&Menu::PanelTypes)),
             (PanelType::SessionView, dropdown(&Menu::PanelTypes, &offer)),
             (PanelType::CodingDemo, demo_dropdown(&Menu::PanelTypes)),
+            (PanelType::BuildInfo, build_info_dropdown(&Menu::PanelTypes)),
         ];
         for (current, list) in lists {
             let mut ui = iced_test::simulator(list);

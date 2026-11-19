@@ -76,7 +76,7 @@ fn the_file_is_json_a_person_can_read_with_its_version() {
     let text = fs::read_to_string(file.path()).unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
 
-    assert_eq!(json["version"], 1);
+    assert_eq!(json["version"], 2);
     let view = &json["layout"]["root"]["node"]["split"]["children"][1]["node"]["content"];
     assert_eq!(
         *view,
@@ -112,7 +112,7 @@ fn a_file_of_another_version_reads_as_no_layout() {
 
     fs::write(
         file.path(),
-        text.replace("\"version\": 1", "\"version\": 2"),
+        text.replace("\"version\": 2", "\"version\": 3"),
     )
     .unwrap();
 
@@ -181,6 +181,7 @@ fn every_panel_type_comes_back_as_it_was_saved() {
             place: Place::Worktree,
             connection: "home".to_owned(),
         },
+        SavedContent::BuildInfo,
     ];
 
     for content in all {

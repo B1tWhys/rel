@@ -9,8 +9,9 @@
 //! new one whole, never half of one.
 //!
 //! What a Content Panel keeps only for this run is not saved: an open menu, the cursor of a
-//! Sessions List, the Draft and notices of an Empty Session View, and the file a `CodingDemo`
-//! had loaded, which the person gets back by submitting its saved path again.
+//! Sessions List, the Draft and notices of an Empty Session View, the file a `CodingDemo`
+//! had loaded, which the person gets back by submitting its saved path again, and the facts a
+//! Build Info panel shows, since the running build already knows them.
 
 use std::collections::HashSet;
 use std::fs;
@@ -33,7 +34,7 @@ const FILE_NAME: &str = "gui-layout.json";
 
 /// The shape of the file this build reads and writes. A file of any other version is ignored as
 /// if it were missing, so a change to the shape of the file must change this too.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// What a Content Panel keeps in the saved Layout, which is enough for it to come back as it
 /// was: its Panel Type, with the Session a Session View shows, or where and on which Connection
@@ -61,6 +62,8 @@ pub enum SavedContent {
         /// The path typed into it, which comes back ready to submit again.
         path: String,
     },
+    /// A Build Info panel.
+    BuildInfo,
 }
 
 /// How the file names where the Session of an Empty Session View will work, since core's
@@ -118,6 +121,7 @@ impl SavedContent {
             Content::CodingDemo(demo) => Self::CodingDemo {
                 path: demo.path.clone(),
             },
+            Content::BuildInfo(_) => Self::BuildInfo,
         }
     }
 
@@ -142,6 +146,7 @@ impl SavedContent {
                 path,
                 ..Demo::default()
             })),
+            Self::BuildInfo => Some(Content::build_info()),
         }
     }
 }
