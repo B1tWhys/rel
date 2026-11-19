@@ -11,6 +11,7 @@ use iced::theme::Palette;
 use iced::theme::palette::{Pair, deviate, mix};
 use iced::widget::{button, container, text};
 use iced::{Border, Color, Theme, color};
+use sstack::protocol::SpanKind;
 
 /// The window's background, near black.
 const BACKGROUND: Color = color!(0x000505);
@@ -145,6 +146,25 @@ fn muted_color() -> Color {
     mix(TEXT, BACKGROUND, MUTED_FADE)
 }
 
+/// Returns the color a span of code is drawn in for its `kind` (ADR-0022). Kinds left out of
+/// the table, such as plain text, operators and variables, take the ordinary text color. All of
+/// them are pale, so they read on a Content Panel's background as text does.
+pub fn code(kind: SpanKind) -> Color {
+    let colors = [
+        (SpanKind::Comment, muted_color()),
+        (SpanKind::String, color!(0xa9d8a7)),
+        (SpanKind::Number, color!(0xf2c28f)),
+        (SpanKind::Constant, color!(0xf2c28f)),
+        (SpanKind::Keyword, HIGHLIGHT),
+        (SpanKind::Punctuation, mix(TEXT, BACKGROUND, 0.45)),
+        (SpanKind::Type, color!(0x9fd8d8)),
+        (SpanKind::Function, color!(0xe8e0a8)),
+        (SpanKind::Attribute, color!(0xd8b0d8)),
+    ];
+    let found = colors.iter().find(|(colored, _)| *colored == kind);
+    found.map_or(TEXT, |(_, color)| *color)
+}
+
 /// Returns the style of a button that is available but not the focus, in its `status`, such as a
 /// Session in the Sessions List other than the one on screen. It is drawn in the panel color.
 pub fn quiet(theme: &Theme, status: button::Status) -> button::Style {
@@ -197,6 +217,22 @@ mod tests {
             (DANGER, BACKGROUND),
             (DANGER, SURFACE),
         ];
+        let kinds = [
+            SpanKind::Plain,
+            SpanKind::Comment,
+            SpanKind::String,
+            SpanKind::Number,
+            SpanKind::Constant,
+            SpanKind::Keyword,
+            SpanKind::Operator,
+            SpanKind::Punctuation,
+            SpanKind::Type,
+            SpanKind::Function,
+            SpanKind::Variable,
+            SpanKind::Attribute,
+        ];
+        let code_on_panel = kinds.map(|kind| (code(kind), content_panel_color()));
+        let drawn = drawn.into_iter().chain(code_on_panel);
         for (text, background) in drawn {
             let contrast = text.relative_contrast(background);
             assert!(
@@ -217,6 +253,16 @@ mod tests {
             let contrast = under.border.color.relative_contrast(background);
             assert!(contrast >= 3.0, "the edge on {background:?} has {contrast}");
         }
+    }
+
+    #[test]
+    fn each_kind_of_code_keeps_its_own_color_and_the_untabled_kinds_read_as_text() {
+        assert_eq!(code(SpanKind::Keyword), HIGHLIGHT);
+        assert_eq!(code(SpanKind::Comment), muted_color());
+        for untabled in [SpanKind::Plain, SpanKind::Operator, SpanKind::Variable] {
+            assert_eq!(code(untabled), TEXT, "{untabled:?}");
+        }
+        assert_ne!(code(SpanKind::String), code(SpanKind::Type));
     }
 
     #[test]

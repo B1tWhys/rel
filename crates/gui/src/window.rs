@@ -5,6 +5,7 @@
 //! that had focus last. If that is an Empty Session View, no Session is on screen, and what the
 //! person types and chooses goes to the Empty Session View instead.
 
+mod coding_demo;
 mod content;
 mod input;
 mod keys;
@@ -18,12 +19,12 @@ mod tiles;
 mod unstarted;
 
 use std::fmt::Display;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
-use content::{Content, PanelType, Part, Viewing};
+use content::{Content, Demo, PanelType, Part, Shown, Viewing};
 use iced::futures::future::{self, BoxFuture, FutureExt};
 use iced::widget::scrollable::Viewport;
 use iced::widget::{
@@ -119,6 +120,9 @@ const NEW_SESSION_TAB: &str = "New Session";
 /// What the tab of a Sessions List says.
 const SESSIONS_TAB: &str = "Sessions";
 
+/// What the tab of a `CodingDemo` says.
+const DEMO_TAB: &str = "Coding Demo";
+
 /// How often the Sessions List redraws how long each Session has waited.
 const TICK: Duration = Duration::from_secs(1);
 
@@ -209,6 +213,11 @@ pub trait Sessions {
 
     /// Returns the absolute path to the worktree of the Session with id `id`, if it has one.
     fn worktree_path(&self, id: &str) -> Option<PathBuf>;
+
+    /// Returns the absolute path to the Workspace of the Session with id `id`: its worktree if
+    /// it has one, or else the main checkout. A Scratch Session belongs to no project, so it
+    /// gives nothing.
+    fn workspace_path(&self, id: &str) -> Option<PathBuf>;
 }
 
 /// What the process does once the window has closed for a Rebuild.
@@ -373,6 +382,11 @@ pub enum Message {
     /// The person chose this Panel Type from the dropdown in the focused Content Panel's bar,
     /// to change that Content Panel to it in place.
     ChangePanelType(PanelType),
+    /// The person changed the path typed in the focused `CodingDemo` to this.
+    DemoPath(String),
+    /// The person submitted the path typed in the focused `CodingDemo`, to load that file from
+    /// the Workspace of the Session on screen.
+    DemoOpen,
     /// The person confirmed the name typed into the menu's Rename field, as `/rename` does.
     Renamed,
     /// The person chose the Connection with this name for the Session on screen, as
@@ -560,6 +574,8 @@ impl Window {
             Message::CloseRequested => self.close(),
             Message::Menu(event) => self.menu_event(event),
             Message::ChangePanelType(panel_type) => self.change_panel_type(panel_type),
+            Message::DemoPath(path) => self.demo_do(|demo| demo.path = path),
+            Message::DemoOpen => self.open_in_demo(),
             Message::Renamed => self.renamed(),
             message => self.switch(message),
         }
@@ -598,7 +614,7 @@ impl Window {
                 Some(&self.views[self.position(&viewing.session)?].prompt)
             }
             Content::EmptySessionView(unstarted) => Some(&unstarted.prompt),
-            Content::SessionsList(_) => None,
+            Content::SessionsList(_) | Content::CodingDemo(_) => None,
         }
     }
 
@@ -795,11 +811,52 @@ impl Window {
         let content = match panel_type {
             PanelType::SessionsList => Content::sessions_list(),
             PanelType::SessionView => self.unstarted_content(Place::Worktree),
+            PanelType::CodingDemo => Content::coding_demo(),
         };
         if let Some(shown) = self.layout.content_mut(panel) {
             *shown = content;
         }
         self.keyboard_to_focused()
+    }
+
+    /// Returns what the focused `CodingDemo` keeps, or nothing if the focused Panel is not one.
+    fn demo(&self) -> Option<&Demo> {
+        let panel = self.focused_content()?;
+        self.layout.content(panel)?.demo()
+    }
+
+    /// Does `act` to what the focused `CodingDemo` keeps, or nothing if the focused Panel is not
+    /// one, returning the task that has nothing more for iced to do.
+    fn demo_do(&mut self, act: impl FnOnce(&mut Demo)) -> Task<Message> {
+        let demo = (self.focused_content())
+            .and_then(|panel| self.layout.content_mut(panel))
+            .and_then(Content::demo_mut);
+        if let Some(demo) = demo {
+            act(demo);
+        }
+        Task::none()
+    }
+
+    /// Loads the file at the path typed in the focused `CodingDemo`, putting its lines, or why
+    /// there are none, under the path box.
+    fn open_in_demo(&mut self) -> Task<Message> {
+        let loaded = self.demo_file();
+        self.demo_do(|demo| demo.shown = loaded)
+    }
+
+    /// Returns what the focused `CodingDemo` shows after loading the path typed in it: the lines
+    /// of that file of the Workspace of the Session on screen, or why there are none to show.
+    fn demo_file(&self) -> Shown {
+        let Some(demo) = self.demo() else {
+            return Shown::Nothing;
+        };
+        let Some(view) = self.on_screen() else {
+            return Shown::Failed("no Session is on screen to take a Workspace from".to_owned());
+        };
+        match self.sessions.workspace_path(view.id()) {
+            Some(workspace) => read_code(&workspace, &demo.path),
+            None => Shown::Failed("the Session on screen has no Workspace".to_owned()),
+        }
     }
 
     /// Opens the link at `uri` in the person's browser if it is a web address, telling them in
@@ -862,6 +919,7 @@ impl Window {
                 Content::SessionsList(listed) => sessions_list::view(self.listing(), listed, panel),
                 Content::SessionView(viewing) => self.session_view(panel, viewing),
                 Content::EmptySessionView(unstarted) => self.empty_session_view(panel, unstarted),
+                Content::CodingDemo(demo) => coding_demo::view(demo),
             };
             let drawn = container(drawn)
                 .style(crate::theme::content_panel)
@@ -932,6 +990,7 @@ impl Window {
                 |index| self.views[index].listed_name(),
             ),
             Some(Content::EmptySessionView(_)) => NEW_SESSION_TAB.to_owned(),
+            Some(Content::CodingDemo(_)) => DEMO_TAB.to_owned(),
             _ => SESSIONS_TAB.to_owned(),
         }
     }
@@ -1815,6 +1874,14 @@ fn open_web_link<E: Display>(
     let web = uri.starts_with("https://") || uri.starts_with("http://");
     let failed = web.then(|| open(uri).err()).flatten();
     failed.map(|error| format!("could not open {uri}: {error}"))
+}
+
+/// Returns the lines of the file at `path` under `workspace`, or why there are none to show.
+fn read_code(workspace: &Path, path: &str) -> Shown {
+    match sstack::highlight::highlight_file(workspace, Path::new(path)) {
+        Ok(lines) => Shown::Lines(lines),
+        Err(error) => Shown::Failed(format!("could not read {path}: {error}")),
+    }
 }
 
 /// Styles the pill over the transcript as a button of the theme's main color with round ends,

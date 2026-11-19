@@ -10,8 +10,8 @@
 //! 2. [`open_session`]
 //! 3. [`agent`]
 //! 4. [`tools`], the port the agent calls tools through
-//! 5. [`session`], [`connection`], [`commands`], [`workspace`] and [`vim`], which may import
-//!    each other
+//! 5. [`session`], [`connection`], [`commands`], [`workspace`], [`highlight`] and [`vim`],
+//!    which may import each other
 //! 6. [`protocol`], which imports nothing else in core
 //!
 //! `docs/adr/0016-core-is-the-inside-and-everything-else-depends-on-it.md` says why.
@@ -19,6 +19,7 @@
 pub mod agent;
 pub mod commands;
 pub mod connection;
+pub mod highlight;
 pub mod open_session;
 pub mod protocol;
 pub mod running_harness;

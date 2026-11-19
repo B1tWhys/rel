@@ -180,6 +180,15 @@ pub fn list_bar(menu: &Menu) -> Element<'static, Message> {
     ])
 }
 
+/// Draws the bar across the top of a `CodingDemo`, with `menu` open in it: only the Panel Type
+/// dropdown, since the panel is a testbed with nothing else to offer.
+pub fn demo_bar(menu: &Menu) -> Element<'static, Message> {
+    bar(row![
+        type_button(PanelType::CodingDemo, menu),
+        space::horizontal()
+    ])
+}
+
 /// Draws `items` as a bar across the top of a Content Panel.
 fn bar(items: Row<'_, Message>) -> Element<'_, Message> {
     let items = items.spacing(SPACING / 2.0).align_y(Vertical::Center);
@@ -225,8 +234,20 @@ pub fn dropdown<'a>(menu: &'a Menu, offer: &Offer<'_>) -> Element<'a, Message> {
 /// Draws whatever part of a Sessions List's menu is open, to hang from the bar over the list:
 /// the list of Panel Types, or empty space that keeps its place in the window.
 pub fn list_dropdown(menu: &Menu) -> Element<'static, Message> {
+    types_or_space(menu, PanelType::SessionsList)
+}
+
+/// Draws whatever part of a `CodingDemo`'s menu is open, to hang from the bar over the file: the
+/// list of Panel Types, or empty space that keeps its place in the window.
+pub fn demo_dropdown(menu: &Menu) -> Element<'static, Message> {
+    types_or_space(menu, PanelType::CodingDemo)
+}
+
+/// Draws the list of Panel Types if `menu` has it open in the Content Panel whose Panel Type is
+/// `current`, or empty space that keeps its place in the window.
+fn types_or_space(menu: &Menu, current: PanelType) -> Element<'static, Message> {
     if *menu == Menu::PanelTypes {
-        panel_types(PanelType::SessionsList)
+        panel_types(current)
     } else {
         space().into()
     }
@@ -375,6 +396,7 @@ mod tests {
         let lists = [
             (PanelType::SessionsList, list_dropdown(&Menu::PanelTypes)),
             (PanelType::SessionView, dropdown(&Menu::PanelTypes, &offer)),
+            (PanelType::CodingDemo, demo_dropdown(&Menu::PanelTypes)),
         ];
         for (current, list) in lists {
             let mut ui = iced_test::simulator(list);

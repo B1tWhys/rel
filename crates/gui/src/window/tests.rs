@@ -1697,6 +1697,7 @@ async fn a_pill_shows_while_the_models_questions_wait_out_of_view() {
 }
 
 mod borders;
+mod coding_demo;
 mod cursor;
 mod empty;
 mod layout_keys;

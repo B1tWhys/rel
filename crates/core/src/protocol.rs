@@ -4,10 +4,12 @@
 //! This module imports nothing else in core, so that the interfaces and core can both depend on
 //! it without depending on each other's details.
 
+mod code;
 mod question;
 mod report;
 mod turn;
 
+pub use code::{CodeLine, CodeSpan, SpanKind};
 pub use question::{Answer, Choice, Question, Response, describe_all};
 pub use report::{
     ApprovalRequest, QuestionRequest, Replayed, Reply, ReportSender, SessionReport, Verdict,

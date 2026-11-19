@@ -45,6 +45,19 @@ fn restoring(sessions: &[&str]) -> StillThere {
 }
 
 #[test]
+fn a_coding_demo_comes_back_with_its_path() {
+    let saved = SavedContent::CodingDemo {
+        path: "src/lib.rs".to_owned(),
+    };
+
+    let content = saved.clone().restored(&mut restoring(&[]));
+
+    let demo = content.as_ref().and_then(Content::demo);
+    assert_eq!(demo.map(|demo| demo.path.as_str()), Some("src/lib.rs"));
+    assert_eq!(content.as_ref().map(SavedContent::of), Some(saved));
+}
+
+#[test]
 fn a_saved_layout_reads_back_as_it_was_written() {
     let dir = TempDir::new().unwrap();
     let mut file = file_in(&dir);

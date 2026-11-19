@@ -4,6 +4,7 @@
 
 use iced::widget::Id;
 use sstack::open_session::Place;
+use sstack::protocol::CodeLine;
 
 use super::input::Input;
 use super::list_cursor::Cursor;
@@ -20,6 +21,8 @@ pub enum Content {
     SessionView(Viewing),
     /// An Empty Session View, boxed because its prompt makes it much larger than the others.
     EmptySessionView(Box<Unstarted>),
+    /// A `CodingDemo`.
+    CodingDemo(Demo),
 }
 
 /// A Panel Type, as the dropdown at the left end of every Content Panel's bar offers it.
@@ -29,17 +32,22 @@ pub enum PanelType {
     SessionsList,
     /// The Session View, which an Empty Session View also is.
     SessionView,
+    /// The `CodingDemo`, a throwaway testbed for the code display (ADR-0022): a path box over
+    /// the lines of one file of the Workspace of the Session on screen. It goes away once a
+    /// real panel shows code.
+    CodingDemo,
 }
 
 impl PanelType {
     /// Every Panel Type, in the order the dropdown lists them.
-    pub const ALL: [Self; 2] = [Self::SessionsList, Self::SessionView];
+    pub const ALL: [Self; 3] = [Self::SessionsList, Self::SessionView, Self::CodingDemo];
 
     /// Returns the name of this Panel Type, as the dropdown and its button show it.
     pub fn name(self) -> &'static str {
         match self {
             Self::SessionsList => "Sessions List",
             Self::SessionView => "Session View",
+            Self::CodingDemo => "Coding Demo",
         }
     }
 }
@@ -83,10 +91,41 @@ pub struct Unstarted {
     pub menu: Menu,
 }
 
+/// What a `CodingDemo` keeps for itself. It is all presentation, so none of it belongs to a
+/// Session, and closing the Panel loses it.
+#[derive(Debug, Default)]
+pub struct Demo {
+    /// The path the person typed, taken relative to the Workspace of the Session on screen when
+    /// they submit it.
+    pub path: String,
+    /// What sits under the path box.
+    pub shown: Shown,
+    /// Which part of the menu in its bar is open. Only the list of Panel Types opens in a
+    /// `CodingDemo`.
+    pub menu: Menu,
+}
+
+/// What a `CodingDemo` shows under its path box.
+#[derive(Debug, Default, PartialEq)]
+pub enum Shown {
+    /// Nothing has been loaded yet.
+    #[default]
+    Nothing,
+    /// The lines of the file loaded last.
+    Lines(Vec<CodeLine>),
+    /// Why the last load showed nothing, for the person to read.
+    Failed(String),
+}
+
 impl Content {
     /// Creates a Sessions List with its menu closed.
     pub fn sessions_list() -> Self {
         Self::SessionsList(Listed::default())
+    }
+
+    /// Creates a `CodingDemo` with nothing typed or loaded and its menu closed.
+    pub fn coding_demo() -> Self {
+        Self::CodingDemo(Demo::default())
     }
 
     /// Creates a Session View of the Session with id `session`, with its menu closed.
@@ -114,7 +153,7 @@ impl Content {
     pub fn viewing(&self) -> Option<&Viewing> {
         match self {
             Self::SessionView(viewing) => Some(viewing),
-            Self::SessionsList(_) | Self::EmptySessionView(_) => None,
+            Self::SessionsList(_) | Self::EmptySessionView(_) | Self::CodingDemo(_) => None,
         }
     }
 
@@ -122,7 +161,7 @@ impl Content {
     pub fn listed(&self) -> Option<&Listed> {
         match self {
             Self::SessionsList(listed) => Some(listed),
-            Self::SessionView(_) | Self::EmptySessionView(_) => None,
+            Self::SessionView(_) | Self::EmptySessionView(_) | Self::CodingDemo(_) => None,
         }
     }
 
@@ -131,7 +170,7 @@ impl Content {
     pub fn listed_mut(&mut self) -> Option<&mut Listed> {
         match self {
             Self::SessionsList(listed) => Some(listed),
-            Self::SessionView(_) | Self::EmptySessionView(_) => None,
+            Self::SessionView(_) | Self::EmptySessionView(_) | Self::CodingDemo(_) => None,
         }
     }
 
@@ -139,7 +178,7 @@ impl Content {
     pub fn unstarted(&self) -> Option<&Unstarted> {
         match self {
             Self::EmptySessionView(unstarted) => Some(unstarted.as_ref()),
-            Self::SessionsList(_) | Self::SessionView(_) => None,
+            Self::SessionsList(_) | Self::SessionView(_) | Self::CodingDemo(_) => None,
         }
     }
 
@@ -148,7 +187,24 @@ impl Content {
     pub fn unstarted_mut(&mut self) -> Option<&mut Unstarted> {
         match self {
             Self::EmptySessionView(unstarted) => Some(unstarted.as_mut()),
-            Self::SessionsList(_) | Self::SessionView(_) => None,
+            Self::SessionsList(_) | Self::SessionView(_) | Self::CodingDemo(_) => None,
+        }
+    }
+
+    /// Returns what this keeps as a `CodingDemo`, or nothing if it is anything else.
+    pub fn demo(&self) -> Option<&Demo> {
+        match self {
+            Self::CodingDemo(demo) => Some(demo),
+            Self::SessionsList(_) | Self::SessionView(_) | Self::EmptySessionView(_) => None,
+        }
+    }
+
+    /// Returns what this keeps as a `CodingDemo`, to change it, or nothing if it is anything
+    /// else.
+    pub fn demo_mut(&mut self) -> Option<&mut Demo> {
+        match self {
+            Self::CodingDemo(demo) => Some(demo),
+            Self::SessionsList(_) | Self::SessionView(_) | Self::EmptySessionView(_) => None,
         }
     }
 
@@ -158,6 +214,7 @@ impl Content {
             Self::SessionsList(listed) => &mut listed.menu,
             Self::SessionView(viewing) => &mut viewing.menu,
             Self::EmptySessionView(unstarted) => &mut unstarted.menu,
+            Self::CodingDemo(demo) => &mut demo.menu,
         }
     }
 
@@ -167,6 +224,7 @@ impl Content {
             Self::SessionsList(listed) => &listed.menu,
             Self::SessionView(viewing) => &viewing.menu,
             Self::EmptySessionView(unstarted) => &unstarted.menu,
+            Self::CodingDemo(demo) => &demo.menu,
         }
     }
 
@@ -175,6 +233,7 @@ impl Content {
         match self {
             Self::SessionsList(_) => PanelType::SessionsList,
             Self::SessionView(_) | Self::EmptySessionView(_) => PanelType::SessionView,
+            Self::CodingDemo(_) => PanelType::CodingDemo,
         }
     }
 

@@ -9,7 +9,8 @@
 //! new one whole, never half of one.
 //!
 //! What a Content Panel keeps only for this run is not saved: an open menu, the cursor of a
-//! Sessions List, and the Draft and notices of an Empty Session View.
+//! Sessions List, the Draft and notices of an Empty Session View, and the file a `CodingDemo`
+//! had loaded, which the person gets back by submitting its saved path again.
 
 use std::collections::HashSet;
 use std::fs;
@@ -23,7 +24,7 @@ use sstack::open_session::Place;
 use tempfile::NamedTempFile;
 
 use super::StartingConnections;
-use super::content::Content;
+use super::content::{Content, Demo};
 use super::input::Input;
 use crate::layout::Saved;
 
@@ -54,6 +55,11 @@ pub enum SavedContent {
         place: Place,
         /// The name of the Connection that a first prompt starts the Session on.
         connection: String,
+    },
+    /// A `CodingDemo`.
+    CodingDemo {
+        /// The path typed into it, which comes back ready to submit again.
+        path: String,
     },
 }
 
@@ -109,6 +115,9 @@ impl SavedContent {
                 place: unstarted.place,
                 connection: unstarted.connection.clone(),
             },
+            Content::CodingDemo(demo) => Self::CodingDemo {
+                path: demo.path.clone(),
+            },
         }
     }
 
@@ -129,6 +138,10 @@ impl SavedContent {
                 prompt.offer(Arc::clone(&still_there.runnable));
                 Some(Content::empty_view(place, connection, prompt))
             }
+            Self::CodingDemo { path } => Some(Content::CodingDemo(Demo {
+                path,
+                ..Demo::default()
+            })),
         }
     }
 }

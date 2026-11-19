@@ -258,6 +258,13 @@ impl Sessions for LiveSessions {
         let worktree = workspace::worktree_path(&self.main, id);
         worktree.is_dir().then_some(worktree)
     }
+
+    fn workspace_path(&self, id: &str) -> Option<PathBuf> {
+        if self.store.is_scratch(id) {
+            return None;
+        }
+        Some(self.worktree_path(id).unwrap_or_else(|| self.main.clone()))
+    }
 }
 
 /// Builds `sstack-gui` from the checkout of the Harness Source at `source` for a Rebuild, ending
@@ -369,6 +376,42 @@ mod tests {
     /// Parses `cli` as if it followed the program name on the command line.
     fn args(cli: &[&str]) -> Args {
         Args::parse_from(std::iter::once("sstack-gui").chain(cli.iter().copied()))
+    }
+
+    /// Returns Sessions of a project whose main checkout is `main`, keeping Scratch Sessions in
+    /// `scratch`, with nothing resumed and no container runtime.
+    fn live_sessions(main: &Path, scratch: &Path) -> LiveSessions {
+        LiveSessions {
+            connection: AskedConnection::new(None),
+            starting: StartingConnections {
+                names: Vec::new(),
+                default: String::new(),
+            },
+            model: None,
+            vim: false,
+            store: SessionStore::new(main.to_owned(), scratch.to_owned()),
+            main: main.to_owned(),
+            started_in: main.to_owned(),
+            containers: Arc::new(Containers::new(Vec::new())),
+        }
+    }
+
+    #[test]
+    fn the_workspace_is_the_worktree_or_the_main_checkout_but_a_scratch_session_has_none() {
+        let dir = TempDir::new().unwrap();
+        let (main, scratch) = (dir.path().join("main"), dir.path().join("scratch"));
+        std::fs::create_dir_all(&main).unwrap();
+        std::fs::create_dir_all(&scratch).unwrap();
+        let sessions = live_sessions(&main, &scratch);
+
+        assert_eq!(sessions.workspace_path("7"), Some(main.clone()));
+
+        let worktree = workspace::worktree_path(&main, "7");
+        std::fs::create_dir_all(&worktree).unwrap();
+        assert_eq!(sessions.workspace_path("7"), Some(worktree));
+
+        std::fs::write(session::session_path(&scratch, "s1"), "").unwrap();
+        assert_eq!(sessions.workspace_path("s1"), None);
     }
 
     #[test]

@@ -9,10 +9,10 @@ use super::*;
 use crate::layout::{Axis, Direction, Kind, Node, Panel};
 
 /// Describes the Layout of `window` as a tree on one line, as the tests of the Layout do. A
-/// Sessions List is `list`, a Session View is the id of its Session, and an Empty Session View
-/// is `new`, or `new-main` if its Session will work in the main checkout. `h[...]` and `v[...]`
-/// are Split Panels, `t[...]` is a Tab Panel, and `*` follows the focused Panel. An empty Layout
-/// is `empty`.
+/// Sessions List is `list`, a Session View is the id of its Session, an Empty Session View
+/// is `new`, or `new-main` if its Session will work in the main checkout, and a `CodingDemo` is
+/// `demo`. `h[...]` and `v[...]` are Split Panels, `t[...]` is a Tab Panel, and `*` follows the
+/// focused Panel. An empty Layout is `empty`.
 pub(super) fn shape(window: &Window) -> String {
     let root = window.layout.root().map(|root| describe(window, root));
     root.unwrap_or_else(|| "empty".to_owned())
@@ -27,6 +27,7 @@ fn describe(window: &Window, panel: &Panel<Content>) -> String {
             Place::Worktree => "new".to_owned(),
             Place::MainCheckout => "new-main".to_owned(),
         },
+        Node::Content(Content::CodingDemo(_)) => "demo".to_owned(),
         Node::Children { kind, children } => {
             let inside: Vec<String> = children
                 .iter()

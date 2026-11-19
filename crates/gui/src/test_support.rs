@@ -347,6 +347,15 @@ impl Sessions for TestSessions {
         let worktree = worktree_of(&self.dir, id);
         worktree.is_dir().then_some(worktree)
     }
+
+    /// Builds the test's directory as the main checkout of every Session that has no worktree,
+    /// and scratch ids, which start with `scratch`, as Scratch Sessions.
+    fn workspace_path(&self, id: &str) -> Option<PathBuf> {
+        if id.starts_with("scratch") {
+            return None;
+        }
+        Some(self.worktree_path(id).unwrap_or_else(|| self.dir.clone()))
+    }
 }
 
 /// Returns where a test keeps the worktree of the Session with id `id` stored in `dir`, which it
