@@ -388,6 +388,23 @@ mod tests {
     }
 
     #[test]
+    fn the_opener_keeps_its_chevron_half_a_spacing_from_its_label() {
+        let mut ui = iced_test::simulator(opener(
+            "Connection",
+            false,
+            Message::Menu(MenuEvent::Connections),
+        ));
+        let label = drawn(&mut ui, "Connection");
+        let chevron = drawn(&mut ui, &char::from(Icon::ChevronDown).to_string());
+        let gap = chevron.x - (label.x + label.width);
+
+        assert!(
+            (gap - 5.0).abs() < 1.0,
+            "the chevron should sit half a spacing from its label: {label:?} {chevron:?}"
+        );
+    }
+
+    #[test]
     fn the_list_of_panel_types_marks_the_one_the_content_panel_has() {
         let check = char::from(Icon::Check).to_string();
         let offer = Offer {
