@@ -1020,11 +1020,12 @@ impl Window {
     }
 
     /// Draws the Session View `viewing`, which is the Content Panel `panel`: its bar with the
-    /// Panel Type, Session and Connection dropdowns and the Interrupt and Rebuild buttons, its
-    /// transcript with any questions for the person, what the Running Harness is doing on its
-    /// way out, and the prompt with its Send button. A pill floats over the bottom of the
-    /// transcript while a question waits out of view. An open menu hangs from the bar over the
-    /// transcript, and a click on the transcript outside it closes it.
+    /// Panel Type dropdown, the Session menu, the Interrupt and Rebuild buttons, and a labeled
+    /// Connection dropdown at the right; its transcript with any questions for the person; what
+    /// the Running Harness is doing on its way out; and the prompt with its Send button. A pill
+    /// floats over the bottom of the transcript while a question waits out of view. An open menu
+    /// hangs from the bar over the transcript, and a click on the transcript outside it closes
+    /// it.
     fn session_view<'a>(&'a self, panel: PanelId, viewing: &'a Viewing) -> Element<'a, Message> {
         let Some(view) = self.views.iter().find(|view| view.id() == viewing.session) else {
             return space().into();

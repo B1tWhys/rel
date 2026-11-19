@@ -3,9 +3,10 @@
 //! Every bar starts with the dropdown that changes the Content Panel to another Panel Type in
 //! place. A Session View's bar goes on with the Session menu, which holds what the person can do
 //! to the Session on screen besides talking to it: start another, rename it, copy the path to
-//! its worktree, and archive it, and a Connection dropdown that moves it to another Connection.
-//! Then come the Interrupt and Rebuild buttons. A Sessions List's bar goes on with a button that
-//! opens an Empty Session View. One menu is open at a time.
+//! its worktree, and archive it. Next come the Interrupt and Rebuild buttons, and then, at the
+//! right end, a Connection dropdown with a `Connection:` label that moves the Session to another
+//! Connection. A Sessions List's bar goes on with a button that opens an Empty Session View. One
+//! menu is open at a time.
 
 use iced::alignment::Vertical;
 use iced::widget::text::Wrapping;
@@ -123,8 +124,8 @@ pub struct Offer<'a> {
     pub rename: Id,
 }
 
-/// What the right end of a Session View's bar shows, which the window decides from the Session's
-/// state and the Running Harness.
+/// What a Session View's bar shows besides its menus, which the window decides from the
+/// Session's state and the Running Harness.
 pub struct Actions {
     /// Whether Interrupt can do anything now.
     pub interruptible: bool,
@@ -136,8 +137,9 @@ pub struct Actions {
 
 /// Draws the bar across the top of a Session View, with `menu` open in it: the Panel Type
 /// dropdown, the button that opens the Session menu, drawn as pressed while that menu is open,
-/// the Connection dropdown named after `current`, the word `scratch` beside it for a Scratch
-/// Session, and the Interrupt and Rebuild buttons.
+/// the Interrupt and Rebuild buttons, and at the right end a Connection dropdown named after
+/// `current` behind a `Connection:` label, with the word `scratch` beside it for a Scratch
+/// Session.
 pub fn session_bar<'a>(
     menu: &Menu,
     current: Option<&'a str>,
@@ -149,10 +151,13 @@ pub fn session_bar<'a>(
         Message::Menu(MenuEvent::Toggle),
     );
     let connection = opener(
-        current.unwrap_or("Connection"),
+        current.unwrap_or("..."),
         *menu == Menu::Connections,
         Message::Menu(MenuEvent::Connections),
     );
+    let connection = row![text("Connection:"), connection]
+        .spacing(SPACING / 2.0)
+        .align_y(Vertical::Center);
     let interrupt =
         button("Interrupt").on_press_maybe(actions.interruptible.then_some(Message::Interrupt));
     let rebuild = button("Rebuild").on_press_maybe(actions.rebuildable.then_some(Message::Rebuild));
@@ -161,10 +166,10 @@ pub fn session_bar<'a>(
     bar(row![
         type_button(PanelType::SessionView, menu),
         toggle,
+        buttons,
+        space::horizontal(),
         connection,
         scratch,
-        space::horizontal(),
-        buttons,
     ])
 }
 
@@ -402,6 +407,26 @@ mod tests {
             (gap - 5.0).abs() < 1.0,
             "the chevron should sit half a spacing from its label: {label:?} {chevron:?}"
         );
+    }
+
+    #[test]
+    fn the_session_bar_puts_its_controls_before_a_labeled_connection_dropdown() {
+        let actions = Actions {
+            interruptible: true,
+            rebuildable: true,
+            scratch: false,
+        };
+        let mut ui = iced_test::simulator(session_bar(&Menu::Closed, Some("anthropic"), &actions));
+
+        let connection = drawn(&mut ui, "Connection:");
+        let name = drawn(&mut ui, "anthropic");
+        let interrupt = drawn(&mut ui, "Interrupt");
+        let rebuild = drawn(&mut ui, "Rebuild");
+        assert!(interrupt.x < rebuild.x);
+        assert!(rebuild.x < connection.x);
+        assert!(connection.x < name.x);
+        let gap = name.x - (connection.x + connection.width);
+        assert!(gap > SPACING && gap < SPACING * 2.0);
     }
 
     #[test]
