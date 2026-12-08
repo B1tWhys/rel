@@ -253,8 +253,8 @@ impl Window {
     }
 
     /// Draws the Empty Session View `unstarted`, which is the Content Panel `panel`: its bar
-    /// with the Panel Type dropdown, the Session menu, the Interrupt and Rebuild buttons, and a
-    /// labeled Connection dropdown at the right; the Sessions to choose from by mouse; where its
+    /// with the Panel Type dropdown, the Session menu, the Interrupt button and the two Rebuild
+    /// buttons, and a labeled Connection dropdown at the right; the Sessions to choose from by mouse; where its
     /// Session will work; what it has told the person; and the prompt. It is laid out as a
     /// Session View is, so that its prompt keeps the keyboard once it gets its Session.
     pub(super) fn empty_session_view<'a>(
@@ -294,7 +294,7 @@ impl Window {
             placeholder: "Say something to start a Session, or type a / command",
             retry: None,
         };
-        let actions = self.bar_actions(None);
+        let actions = self.bar_actions(None, false);
         column![
             menu::session_bar(&unstarted.menu, Some(&unstarted.connection), &actions),
             body,

@@ -3,7 +3,8 @@
 //! Every bar starts with the dropdown that changes the Content Panel to another Panel Type in
 //! place. A Session View's bar goes on with the Session menu, which holds what the person can do
 //! to the Session on screen besides talking to it: start another, rename it, copy the path to
-//! its worktree, and archive it. Next come the Interrupt and Rebuild buttons, and then, at the
+//! its worktree, and archive it. Next come the Interrupt button and the two Rebuild buttons, one
+//! for the Session's worktree and one for the main checkout, and then, at the
 //! right end, a Connection dropdown with a `Connection:` label that moves the Session to another
 //! Connection. A Sessions List's bar goes on with a button that opens an Empty Session View. One
 //! menu is open at a time.
@@ -124,22 +125,50 @@ pub struct Offer<'a> {
     pub rename: Id,
 }
 
+/// Which of the two Rebuild buttons can act now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RebuildButtons {
+    /// Neither button acts.
+    None,
+    /// Only the button that rebuilds the main checkout acts.
+    Main,
+    /// Both the button that rebuilds the main checkout and the one that rebuilds the Session's
+    /// worktree act.
+    Both,
+}
+
+impl RebuildButtons {
+    /// Returns whether the button that rebuilds the main checkout acts.
+    #[must_use]
+    pub fn main(self) -> bool {
+        matches!(self, Self::Main | Self::Both)
+    }
+
+    /// Returns whether the button that rebuilds the Session's worktree acts.
+    #[must_use]
+    pub fn worktree(self) -> bool {
+        matches!(self, Self::Both)
+    }
+}
+
 /// What a Session View's bar shows besides its menus, which the window decides from the
 /// Session's state and the Running Harness.
 pub struct Actions {
     /// Whether Interrupt can do anything now.
     pub interruptible: bool,
-    /// Whether Rebuild can do anything now.
-    pub rebuildable: bool,
+    /// Which of the two Rebuild buttons can do anything now. The worktree button is off for a
+    /// Session that works in the main checkout, which has no worktree.
+    pub rebuild: RebuildButtons,
     /// Whether the Session is a Scratch Session, which the bar says beside its Connection.
     pub scratch: bool,
 }
 
-/// Draws the bar across the top of a Session View, with `menu` open in it: the Panel Type
-/// dropdown, the button that opens the Session menu, drawn as pressed while that menu is open,
-/// the Interrupt and Rebuild buttons, and at the right end a Connection dropdown named after
+/// Draws the bar across the top of a Session View, with `menu` open in it. The first row has
+/// the Panel Type dropdown, the button that opens the Session menu, drawn as pressed while that
+/// menu is open, the Interrupt button, and at the right end a Connection dropdown named after
 /// `current` behind a `Connection:` label, with the word `scratch` beside it for a Scratch
-/// Session.
+/// Session. The second row has the buttons that rebuild the Session's worktree or the main
+/// checkout, so that the wider Connection dropdown still has room.
 pub fn session_bar<'a>(
     menu: &Menu,
     current: Option<&'a str>,
@@ -160,18 +189,30 @@ pub fn session_bar<'a>(
         .align_y(Vertical::Center);
     let interrupt =
         button("Interrupt").on_press_maybe(actions.interruptible.then_some(Message::Interrupt));
-    let rebuild = button("Rebuild").on_press_maybe(actions.rebuildable.then_some(Message::Rebuild));
-    let buttons = row![interrupt, rebuild].spacing(SPACING / 2.0);
     let scratch = actions.scratch.then(|| text("scratch"));
-    bar(row![
+    let top = row![
         type_button(PanelType::SessionView, menu),
         toggle,
-        buttons,
+        interrupt,
         space::horizontal(),
         connection,
         scratch,
         copy_layout_button(),
-    ])
+    ]
+    .spacing(SPACING / 2.0)
+    .align_y(Vertical::Center);
+    let rebuild_worktree = button("Rebuild worktree").on_press_maybe(
+        actions
+            .rebuild
+            .worktree()
+            .then_some(Message::RebuildWorktree),
+    );
+    let rebuild_main = button("Rebuild main")
+        .on_press_maybe(actions.rebuild.main().then_some(Message::RebuildMain));
+    let rebuilds = row![rebuild_worktree, rebuild_main]
+        .spacing(SPACING / 2.0)
+        .align_y(Vertical::Center);
+    bar_column(column![top, rebuilds].spacing(SPACING / 2.0))
 }
 
 /// Draws the bar across the top of a Sessions List, with `menu` open in it: the Panel Type
@@ -210,6 +251,16 @@ pub fn build_info_bar(menu: &Menu) -> Element<'static, Message> {
 /// Draws `items` as a bar across the top of a Content Panel.
 fn bar(items: Row<'_, Message>) -> Element<'_, Message> {
     let items = items.spacing(SPACING / 2.0).align_y(Vertical::Center);
+    container(items)
+        .style(theme::panel)
+        .width(Fill)
+        .padding([SPACING / 2.0, SPACING])
+        .clip(true)
+        .into()
+}
+
+/// Draws `items` as a taller bar across the top of a Content Panel, for a bar with two rows.
+fn bar_column(items: Column<'_, Message>) -> Element<'_, Message> {
     container(items)
         .style(theme::panel)
         .width(Fill)
@@ -433,7 +484,7 @@ mod tests {
     fn every_bar_copies_the_layout() {
         let actions = Actions {
             interruptible: false,
-            rebuildable: false,
+            rebuild: RebuildButtons::None,
             scratch: false,
         };
 
@@ -471,7 +522,7 @@ mod tests {
     fn the_session_bar_puts_its_controls_before_a_labeled_connection_dropdown() {
         let actions = Actions {
             interruptible: true,
-            rebuildable: true,
+            rebuild: RebuildButtons::Both,
             scratch: false,
         };
         let mut ui = iced_test::simulator(session_bar(&Menu::Closed, Some("anthropic"), &actions));
@@ -479,9 +530,10 @@ mod tests {
         let connection = drawn(&mut ui, "Connection:");
         let name = drawn(&mut ui, "anthropic");
         let interrupt = drawn(&mut ui, "Interrupt");
-        let rebuild = drawn(&mut ui, "Rebuild");
-        assert!(interrupt.x < rebuild.x);
-        assert!(rebuild.x < connection.x);
+        let rebuild_worktree = drawn(&mut ui, "Rebuild worktree");
+        let rebuild_main = drawn(&mut ui, "Rebuild main");
+        assert!(interrupt.y < rebuild_worktree.y);
+        assert!(rebuild_worktree.x < rebuild_main.x);
         assert!(connection.x < name.x);
         let gap = name.x - (connection.x + connection.width);
         assert!(gap > SPACING && gap < SPACING * 2.0);

@@ -488,7 +488,7 @@ async fn pressing_rebuild_starts_a_worktree_rebuild_and_pressing_it_again_does_n
     std::fs::create_dir_all(&worktree).unwrap();
 
     let mut ui = simulator(window.view());
-    let _ = ui.click("Rebuild").unwrap();
+    let _ = ui.click("Rebuild worktree").unwrap();
     let messages: Vec<_> = ui.into_messages().collect();
     let task = messages
         .into_iter()
@@ -501,8 +501,27 @@ async fn pressing_rebuild_starts_a_worktree_rebuild_and_pressing_it_again_does_n
     assert_eq!(binary, &worktree.join("sstack-gui"));
     assert!(window.harness.phase().is_rebuilding());
     let mut ui = simulator(window.view());
-    let _ = ui.click("Rebuild").unwrap();
+    let _ = ui.click("Rebuild worktree").unwrap();
     assert_eq!(said(ui.into_messages()).len(), 0);
+}
+
+#[tokio::test]
+async fn pressing_rebuild_main_starts_a_main_checkout_rebuild() {
+    let (dir, mut window) = building_with(built_in_source, vec![]);
+
+    let mut ui = simulator(window.view());
+    let _ = ui.click("Rebuild main").unwrap();
+    let messages: Vec<_> = ui.into_messages().collect();
+    let task = messages
+        .into_iter()
+        .fold(Task::none(), |_, message| window.update(message));
+    let built = produced(task).await;
+
+    let [Message::Built(Ok(binary))] = built.as_slice() else {
+        panic!("the build should finish: {built:?}");
+    };
+    assert_eq!(binary, &dir.path().join("sstack-gui"));
+    assert!(window.harness.phase().is_rebuilding());
 }
 
 #[tokio::test]
@@ -2006,7 +2025,7 @@ async fn the_prompt_keeps_the_keyboard_when_the_rebuild_line_appears() {
     frames.focus_prompt(&window);
     assert!(frames.prompt_focused(&window));
 
-    let _ = window.update(Message::Rebuild);
+    let _ = window.update(Message::RebuildWorktree);
 
     assert!(simulator(window.view()).find(BUILDING).is_ok());
     assert!(frames.prompt_focused(&window));

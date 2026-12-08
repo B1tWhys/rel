@@ -368,8 +368,10 @@ pub enum Message {
     Decline,
     /// The person asked to interrupt.
     Interrupt,
-    /// The person asked for a Rebuild, as `/rebuild --worktree` does.
-    Rebuild,
+    /// The person asked for a Rebuild of the main checkout, as `/rebuild` does.
+    RebuildMain,
+    /// The person asked for a Rebuild of the Session's worktree, as `/rebuild --worktree` does.
+    RebuildWorktree,
     /// The person asked to close the window, which quits as `/quit` does, and quits instead of
     /// relaunching during a Rebuild.
     CloseRequested,
@@ -621,7 +623,8 @@ impl Window {
                 self.archived(&id, outcome);
                 Task::none()
             }
-            Message::Rebuild => self.command("/rebuild --worktree"),
+            Message::RebuildMain => self.command("/rebuild"),
+            Message::RebuildWorktree => self.command("/rebuild --worktree"),
             Message::CloseRequested => self.close(),
             Message::Menu(event) => self.menu_event(event),
             Message::ChangePanelType(panel_type) => self.change_panel_type(panel_type),
@@ -1127,6 +1130,7 @@ impl Window {
             .sessions
             .worktree_path(&viewing.session)
             .map(|path| path.to_string_lossy().into_owned());
+        let has_worktree = worktree.is_some();
         let offer = menu::Offer {
             archivable: !view.state().in_turn(),
             renamable: true,
@@ -1147,7 +1151,7 @@ impl Window {
             placeholder: "Say something, or type a / command",
             retry: Some(!view.state().in_turn() && view.last_prompt().is_some()),
         };
-        let actions = self.bar_actions(Some(view));
+        let actions = self.bar_actions(Some(view), has_worktree);
         column![
             menu::session_bar(&viewing.menu, current, &actions),
             transcript,
@@ -1218,12 +1222,19 @@ impl Window {
 
     /// Returns whether the Interrupt and Rebuild buttons in a Session View's bar act. Interrupt
     /// and Rebuild act on `session`, the Session the Session View shows, which an Empty Session
-    /// View has none of yet, so it cannot be rebuilt and has only a drain to interrupt.
-    fn bar_actions(&self, session: Option<&TrackedSession>) -> menu::Actions {
+    /// View has none of yet, so it cannot be rebuilt and has only a drain to interrupt. The
+    /// worktree Rebuild also needs the Session to have a worktree, which `has_worktree` says.
+    fn bar_actions(&self, session: Option<&TrackedSession>, has_worktree: bool) -> menu::Actions {
         let draining = self.harness.phase().is_draining();
+        let rebuildable = session.is_some_and(TrackedSession::rebuildable) && !draining;
+        let rebuild = match (rebuildable, has_worktree) {
+            (true, true) => menu::RebuildButtons::Both,
+            (true, false) => menu::RebuildButtons::Main,
+            (false, _) => menu::RebuildButtons::None,
+        };
         menu::Actions {
             interruptible: session.is_some_and(|view| view.state().in_turn()) || draining,
-            rebuildable: session.is_some_and(TrackedSession::rebuildable) && !draining,
+            rebuild,
             scratch: session.is_some_and(TrackedSession::scratch),
         }
     }

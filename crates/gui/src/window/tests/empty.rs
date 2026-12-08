@@ -213,7 +213,7 @@ async fn rename_archive_and_rebuild_do_nothing_in_an_empty_session_view() {
     let (_dir, mut window, _) = plain_launch();
     let _ = window.update(Message::Menu(MenuEvent::Toggle));
 
-    for label in ["Rename", "Archive", "Rebuild"] {
+    for label in ["Rename", "Archive", "Rebuild worktree", "Rebuild main"] {
         let mut ui = simulator(window.view());
         let _ = ui.click(label).unwrap();
         assert_eq!(said(ui.into_messages()).len(), 0, "{label}");
