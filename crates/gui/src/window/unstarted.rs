@@ -292,6 +292,7 @@ impl Window {
             prompt: &unstarted.prompt,
             panel,
             placeholder: "Say something to start a Session, or type a / command",
+            retry: None,
         };
         let actions = self.bar_actions(None);
         column![

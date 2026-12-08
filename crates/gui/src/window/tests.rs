@@ -189,6 +189,46 @@ async fn a_failed_turn_says_why() {
     assert_eq!(blocks(&window).last(), Some(&failed));
 }
 
+#[tokio::test]
+async fn retry_resends_the_last_prompt_after_a_failed_turn() {
+    let (_dir, mut window) = window(vec![
+        Err("the model is down".into()),
+        Ok(reply("recovered")),
+    ]);
+    let mut reports = reports(&window);
+    let _ = send(&mut window, "hello");
+    let _ = until_turn_ends_on(&mut window, &mut reports).await;
+
+    interact(&mut window, |ui| {
+        let _ = ui.click("Retry").unwrap();
+    });
+    let _ = until_turn_ends_on(&mut window, &mut reports).await;
+
+    assert_eq!(
+        blocks(&window),
+        [
+            Block::Prompt("hello".into()),
+            notice("the Turn failed: the model is down"),
+            Block::Prompt("hello".into()),
+            Block::Reply("recovered".into()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn retry_does_nothing_until_a_prompt_has_been_sent() {
+    let (_dir, window) = window(vec![]);
+    let mut ui = simulator(window.view());
+    let _ = ui.click("Retry").unwrap();
+    let messages = said(ui.into_messages());
+    assert!(
+        !messages
+            .iter()
+            .any(|message| matches!(message, Message::Retry)),
+        "{messages:?}"
+    );
+}
+
 /// Where a test build leaves the new binary.
 const NEW_BINARY: &str = "/new/sstack-gui";
 
@@ -2107,6 +2147,26 @@ fn prompt_and_send(frames: &mut Frames, window: &Window) -> (iced::Rectangle, ic
     let remembered = frames.frame(window, |_, _, _| Vec::new()).1;
     let prompt = remembered.prompt.expect("the prompt should be drawn");
     (prompt, remembered.send.expect("Send should be drawn"))
+}
+
+#[test]
+fn the_buttons_measure_their_words_and_the_room_between_them() {
+    let send = button_width(SEND);
+    let retry = button_width(RETRY);
+    let padding = button::DEFAULT_PADDING.x();
+    assert_eq!(send, text_width(SEND) + padding);
+    assert_eq!(retry, text_width(RETRY) + padding);
+    assert_eq!(buttons_width(None), send + SPACING);
+    assert_eq!(buttons_width(Some(true)), send + SPACING + retry + SPACING);
+}
+
+#[test]
+fn the_buttons_fit_beside_the_prompt_when_the_row_is_wide_enough() {
+    for retry in [None, Some(true)] {
+        let threshold = MIN_PROMPT_WIDTH + buttons_width(retry);
+        assert!(buttons_fit(threshold, retry), "{retry:?}");
+        assert!(!buttons_fit(threshold - 0.5, retry), "{retry:?}");
+    }
 }
 
 #[tokio::test]

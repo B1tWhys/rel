@@ -250,6 +250,14 @@ impl Transcript {
         })
     }
 
+    /// Returns the last thing the person sent, if any, to send it again.
+    pub fn last_prompt(&self) -> Option<&str> {
+        self.blocks.iter().rev().find_map(|block| match block {
+            Block::Prompt(text) => Some(text.as_str()),
+            _ => None,
+        })
+    }
+
     /// Returns everything shown, oldest first.
     #[cfg(test)]
     pub fn blocks(&self) -> &[Block] {
@@ -873,6 +881,19 @@ mod tests {
         let mut transcript = Transcript::default();
         transcript.report(&SessionReport::Resumed(replay(&held)));
         assert_eq!(interim_replies(&transcript), [false, true, false]);
+    }
+
+    #[test]
+    fn the_last_prompt_is_the_last_thing_the_person_sent_whatever_followed_it() {
+        let mut transcript = Transcript::default();
+        assert_eq!(transcript.last_prompt(), None);
+
+        transcript.prompt("one".into());
+        transcript.notice("the Turn failed".into());
+        transcript.prompt("two".into());
+        transcript.report(&SessionReport::Agent(AgentEvent::Text("reply".into())));
+
+        assert_eq!(transcript.last_prompt(), Some("two"));
     }
 
     #[test]

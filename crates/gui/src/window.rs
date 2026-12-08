@@ -87,6 +87,9 @@ const MIN_PROMPT_WIDTH: f32 = 240.0;
 /// What the button that sends the prompt says.
 const SEND: &str = "Send";
 
+/// What the button that sends the last prompt again says.
+const RETRY: &str = "Retry";
+
 /// The size of the buttons' words, in logical pixels, which is iced's default text size.
 const BUTTON_TEXT: f32 = 16.0;
 
@@ -320,6 +323,9 @@ pub enum Message {
     PromptResized(Size),
     /// The person sent the prompt.
     Submit,
+    /// The person asked to send the last prompt again, after a Turn ended without doing what
+    /// they wanted.
+    Retry,
     /// Core reported on the Session with this id.
     Report(String, SessionReport),
     /// The person answered the question about a shell command.
@@ -557,6 +563,7 @@ impl Window {
             Message::Pasted(pasted) => self.recent_prompt_do(|prompt| prompt.paste(pasted)),
             Message::PromptResized(size) => self.recent_prompt_do(|prompt| prompt.resized(size)),
             Message::Submit => self.submit(),
+            Message::Retry => self.retry(),
             Message::Report(id, report) => self.report(&id, &report),
             Message::Scrolled { at_end } => self.on_screen_do(|view| view.scrolled(at_end)),
             Message::Answer(answer) => self.on_screen_do(|view| view.answer(answer)),
@@ -1075,6 +1082,7 @@ impl Window {
             prompt: &view.prompt,
             panel,
             placeholder: "Say something, or type a / command",
+            retry: Some(!view.state().in_turn() && view.last_prompt().is_some()),
         };
         let actions = self.bar_actions(Some(view));
         column![
@@ -1113,23 +1121,32 @@ impl Window {
             .into()
     }
 
-    /// Draws `prompt` with its Send button in `width` logical pixels: the button beside the
-    /// prompt if that leaves the prompt [`MIN_PROMPT_WIDTH`], and otherwise on a row of its own
-    /// under it, with the prompt as wide as the Session View.
+    /// Draws `prompt` with its Send and Retry buttons in `width` logical pixels: the buttons
+    /// beside the prompt if that leaves the prompt [`MIN_PROMPT_WIDTH`], and otherwise on a row
+    /// of their own under it, with the prompt as wide as the Session View.
     ///
     /// Both arrangements put the prompt in the same place in the tree, the first child of a row
-    /// that is the first child of a column, with the button or an empty space around it. So the
+    /// that is the first child of a column, with the buttons or an empty space around it. So the
     /// prompt keeps its keyboard, its cursor and nvim's measured width as a Session View grows
     /// and shrinks across the line (ADR-0014).
     fn arranged<'a>(prompt: &PromptRow<'a>, width: f32) -> Element<'a, Message> {
         let field = prompt
             .prompt
             .view(Part::Prompt.id(prompt.panel), prompt.placeholder);
-        let buttons: Element<'_, Message> = button(SEND).on_press(Message::Submit).into();
-        let (beside, below, gaps) = if width < MIN_PROMPT_WIDTH + buttons_width() {
-            (space().into(), buttons, (0.0, SPACING))
-        } else {
+        let send = button(SEND).on_press(Message::Submit);
+        let buttons: Element<'_, Message> = match prompt.retry {
+            Some(available) => row![
+                send,
+                button(RETRY).on_press_maybe(available.then_some(Message::Retry))
+            ]
+            .spacing(SPACING)
+            .into(),
+            None => send.into(),
+        };
+        let (beside, below, gaps) = if buttons_fit(width, prompt.retry) {
             (buttons, space().into(), (SPACING, 0.0))
+        } else {
+            (space().into(), buttons, (0.0, SPACING))
         };
         column![row![field, beside].spacing(gaps.0), below]
             .spacing(gaps.1)
@@ -1329,6 +1346,20 @@ impl Window {
             Some(typed) => self.enter(shown, typed),
             None => Task::none(),
         }
+    }
+
+    /// Sends the last prompt of the Session on screen again, for a Turn that ended without doing
+    /// what the person wanted. Unlike [`Self::enter`], a refusal leaves the prompt alone, because
+    /// the text is already in the transcript.
+    fn retry(&mut self) -> Task<Message> {
+        let Some(shown) = self.shown() else {
+            return Task::none();
+        };
+        let Some(last) = self.views[shown].last_prompt().map(str::to_owned) else {
+            return Task::none();
+        };
+        let outcome = self.drive(shown, Happened::Entered(last.trim()));
+        self.carry_out(shown, outcome)
     }
 
     /// Acts on `typed`, which the prompt of the Session at position `index` has already given up,
@@ -1777,7 +1808,7 @@ impl<'a> Happened<'a> {
     }
 }
 
-/// The prompt that a Session View draws under its transcript, and its Send button.
+/// The prompt that a Session View draws under its transcript, with its Send and Retry buttons.
 struct PromptRow<'a> {
     /// Where the person types.
     prompt: &'a Input,
@@ -1785,16 +1816,37 @@ struct PromptRow<'a> {
     panel: PanelId,
     /// What the plain prompt shows while it is empty.
     placeholder: &'static str,
+    /// Whether a Retry button is drawn, and whether it acts. It is absent from an Empty Session
+    /// View, which has no last prompt to send again, and drawn but disabled while a Session has
+    /// none of its own or a Turn is running.
+    retry: Option<bool>,
 }
 
-/// Returns how much of a row the Send button takes beside the prompt, in logical pixels, with
-/// the gap before it. It is measured from the word once, the first time it is asked for.
-fn buttons_width() -> f32 {
-    static WIDTH: OnceLock<f32> = OnceLock::new();
-    *WIDTH.get_or_init(|| {
-        let padding = button::DEFAULT_PADDING.x();
-        text_width(SEND) + padding + SPACING
-    })
+/// Returns whether `width` leaves [`MIN_PROMPT_WIDTH`] for the prompt beside the buttons that
+/// `retry` says are drawn.
+fn buttons_fit(width: f32, retry: Option<bool>) -> bool {
+    width >= MIN_PROMPT_WIDTH + buttons_width(retry)
+}
+
+/// Returns how much room the buttons beside the prompt take, in logical pixels, with the gap
+/// before them. It is measured from the words once for each set of buttons, the first time it is
+/// asked for.
+fn buttons_width(retry: Option<bool>) -> f32 {
+    static WITH_RETRY: OnceLock<f32> = OnceLock::new();
+    static SEND_ONLY: OnceLock<f32> = OnceLock::new();
+    let width = match retry {
+        Some(_) => {
+            WITH_RETRY.get_or_init(|| button_width(SEND) + SPACING + button_width(RETRY) + SPACING)
+        }
+        None => SEND_ONLY.get_or_init(|| button_width(SEND) + SPACING),
+    };
+    *width
+}
+
+/// Returns how wide the button that says `words` is, in logical pixels.
+fn button_width(words: &str) -> f32 {
+    let padding = button::DEFAULT_PADDING.x();
+    text_width(words) + padding
 }
 
 /// Returns how wide `words` are on one line in iced's default font at [`BUTTON_TEXT`], in

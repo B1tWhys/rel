@@ -415,6 +415,11 @@ impl TrackedSession {
         self.control(SessionController::answered);
     }
 
+    /// Returns the last thing the person sent in the Session, if any, to send it again.
+    pub fn last_prompt(&self) -> Option<&str> {
+        self.transcript.last_prompt()
+    }
+
     /// Takes what the person typed out of the plain prompt, leaving it empty. Nvim hands its text
     /// back later instead, so this asks it to and returns `None`.
     pub fn take_prompt(&mut self) -> Option<text_editor::Content> {
