@@ -291,16 +291,25 @@ impl Transcript {
     }
 
     /// Returns whether the reply at `index` was said on the way to an answer rather than being
-    /// one, because the model called a tool after it in the same Step. A reply still arriving
-    /// counts as an answer until a tool call starts.
+    /// one, because the model called a tool after it and then answered in the same Step. A reply
+    /// still arriving counts as an answer until the answer after its tool call arrives. A reply
+    /// before a tool call that ends the Turn, such as a summary before the last tool call, stays
+    /// an answer too.
     pub fn interim(&self, index: usize) -> bool {
         let after = self.blocks.get(index + 1..).unwrap_or_default();
         // Thinking and notices can come between a Step's reply and its tool calls, or between
         // Steps, so they say nothing either way.
-        let next = after
-            .iter()
-            .find(|block| !matches!(block, Block::Reasoning(_) | Block::Notice(_)));
-        matches!(next, Some(Block::Tool { .. }))
+        let mut tool_seen = false;
+        for block in after {
+            match block {
+                Block::Reasoning(_) | Block::Notice(_) => {}
+                Block::Tool { .. } => tool_seen = true,
+                Block::Reply(_) => return tool_seen,
+                Block::Questions(_) if tool_seen => {}
+                Block::Prompt(_) | Block::Questions(_) => return false,
+            }
+        }
+        false
     }
 
     /// Shows something that happened during a Turn, returning whether the transcript changed.
@@ -861,6 +870,90 @@ mod tests {
                 AgentEvent::Text("Found it.".into()),
             ],
         );
+        assert_eq!(interim_replies(&transcript), [true, false]);
+    }
+
+    #[test]
+    fn a_reply_before_a_tool_call_that_ends_the_turn_is_an_answer() {
+        let mut transcript = Transcript::default();
+        transcript.prompt("land".into());
+        let land = ToolCallSummary {
+            name: "land".into(),
+            input: "{}".into(),
+        };
+        happened(
+            &mut transcript,
+            [
+                AgentEvent::Text("Landed the work.".into()),
+                AgentEvent::ToolStarted(land),
+                AgentEvent::ToolFinished {
+                    name: "land".into(),
+                    is_error: false,
+                },
+            ],
+        );
+        assert_eq!(interim_replies(&transcript), [false]);
+    }
+
+    #[test]
+    fn a_reply_before_a_tool_call_does_not_become_interim_across_a_prompt() {
+        let mut transcript = Transcript::default();
+        transcript.prompt("start".into());
+        let read = ToolCallSummary {
+            name: "read".into(),
+            input: "{}".into(),
+        };
+        happened(
+            &mut transcript,
+            [
+                AgentEvent::Text("Trying.".into()),
+                AgentEvent::ToolStarted(read),
+                AgentEvent::ToolFinished {
+                    name: "read".into(),
+                    is_error: false,
+                },
+            ],
+        );
+        transcript.prompt("next".into());
+        happened(&mut transcript, [AgentEvent::Text("Done.".into())]);
+        assert_eq!(interim_replies(&transcript), [false, false]);
+    }
+
+    #[test]
+    fn questions_before_a_tool_make_the_reply_an_answer() {
+        let mut transcript = Transcript::default();
+        transcript.prompt("start".into());
+        happened(&mut transcript, [AgentEvent::Text("Before.".into())]);
+        transcript.questions(Vec::new());
+        happened(
+            &mut transcript,
+            [
+                AgentEvent::ToolStarted(ToolCallSummary {
+                    name: "read".into(),
+                    input: "{}".into(),
+                }),
+                AgentEvent::Text("After.".into()),
+            ],
+        );
+        assert_eq!(interim_replies(&transcript), [false, false]);
+    }
+
+    #[test]
+    fn questions_after_a_tool_do_not_hide_the_answer_that_follows_them() {
+        let mut transcript = Transcript::default();
+        transcript.prompt("start".into());
+        happened(
+            &mut transcript,
+            [
+                AgentEvent::Text("Before.".into()),
+                AgentEvent::ToolStarted(ToolCallSummary {
+                    name: "read".into(),
+                    input: "{}".into(),
+                }),
+            ],
+        );
+        transcript.questions(Vec::new());
+        happened(&mut transcript, [AgentEvent::Text("After.".into())]);
         assert_eq!(interim_replies(&transcript), [true, false]);
     }
 
