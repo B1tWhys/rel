@@ -21,7 +21,7 @@ RUN curl -L --proto '=https' --tlsv1.2 -sSf \
         https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh \
         | CARGO_HOME=/usr/local/cargo bash \
     && CARGO_HOME=/usr/local/cargo cargo binstall -y --locked \
-        cargo-nextest cargo-llvm-cov cargo-insta cargo-crap4rust sccache \
+        cargo-nextest cargo-llvm-cov cargo-insta cargo-crap4rust cargo-mutants sccache \
     && rm -rf /usr/local/cargo/registry /usr/local/cargo/git \
     && chmod -R a+rX /usr/local/cargo
 

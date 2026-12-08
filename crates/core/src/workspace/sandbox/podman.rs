@@ -78,7 +78,7 @@ async fn the_image_has_the_tools_the_model_is_told_about() {
     let sandbox = sandbox(&root);
     let tools = concat!(
         "rg fd jq python3 patch file tree xxd bc less git nvim cc cargo rustc ",
-        "cargo-nextest cargo-llvm-cov cargo-insta cargo-crap4rust"
+        "cargo-nextest cargo-llvm-cov cargo-insta cargo-crap4rust cargo-mutants"
     );
     let missing = run(
         &sandbox,
