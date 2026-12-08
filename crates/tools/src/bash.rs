@@ -191,9 +191,10 @@ impl Tool for Bash {
                 Cargo builds into /target inside the sandbox, not the project's target \
                 directory, and that build is lost when the sandbox restarts. Shell pipelines \
                 are fine for searching and for mechanical edits across many files. For a \
-                single targeted change, use the edit tool. Set unsandboxed to true only for a \
-                command that needs the network, git on the project, another toolchain or files \
-                outside the project; the user approves each of those."
+                single targeted change, use the edit tool. Use the git tool for git commands. \
+                Set unsandboxed to true only for a command that needs the network, a git command \
+                the git tool refuses, another toolchain or files outside the project; the user \
+                approves each of those."
                 .into(),
             input_schema: json!({
                 "type": "object",

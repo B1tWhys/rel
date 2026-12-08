@@ -7,6 +7,8 @@ mod ask;
 mod bash;
 /// The tools that read and change files.
 mod files;
+/// The tool that runs safe git commands without asking.
+mod git;
 /// The tool that moves a worktree Session's commits onto the main branch.
 mod land;
 pub mod project;
@@ -46,11 +48,13 @@ pub fn standard(context: &ToolContext) -> io::Result<Vec<Box<dyn Tool>>> {
         .approver(context.approver.clone())
         .secret_env(context.secret_env.clone())
         .build();
+    let git = git::Git::new(project.clone(), context.secret_env.clone());
     let mut tools: Vec<Box<dyn Tool>> = vec![
         Box::new(files::Read::new(project.clone(), seen.clone())),
         Box::new(files::Write::new(project.clone(), seen.clone())),
         Box::new(files::Edit::new(project.clone(), seen)),
         Box::new(search::Search::new(project.clone())),
+        Box::new(git),
         Box::new(bash),
         Box::new(session_info::ShowSessionInfo::new(
             context.session_info.clone(),
@@ -194,7 +198,15 @@ mod tests {
     fn offers_the_standard_tools() {
         let (_dir, project) = git_project();
         let context = context(project.root(), Arc::new(DenyAll));
-        let expected = ["read", "write", "edit", "search", "bash", "session_info"];
+        let expected = [
+            "read",
+            "write",
+            "edit",
+            "search",
+            "git",
+            "bash",
+            "session_info",
+        ];
         assert_eq!(names(&context), expected);
     }
 
