@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use anyhow::Result;
 use clap::Parser;
 use sstack::open_session::LATEST;
-use sstack::running_harness::Binary;
+use sstack::running_harness::{self, Binary};
 use sstack::session;
 
 /// A coding agent that improves itself.
@@ -36,6 +36,10 @@ struct Args {
     /// that Scratch Session by id; without, reuses the newest blank one or starts a new one.
     #[arg(long)]
     scratch: bool,
+    /// Rebuild the Harness Source from its main checkout and relaunch this interface, without
+    /// opening a Session first.
+    #[arg(long)]
+    rebuild: bool,
 }
 
 /// The binary a Rebuild builds and relaunches into, which is this one.
@@ -59,10 +63,39 @@ impl Args {
 
 /// Runs the mode the arguments ask for.
 async fn run(args: Args) -> Result<ExitCode> {
+    if args.rebuild {
+        return rebuild().await;
+    }
     match args.prompt.as_deref() {
         Some(prompt) => headless::run(&args, prompt).await,
         None => tui::run(&args).await,
     }
+}
+
+/// Builds the Harness Source from its main checkout and replaces this process with the new
+/// binary, started with this run's arguments without `--rebuild`, so the rebuilt harness opens
+/// fresh.
+async fn rebuild() -> Result<ExitCode> {
+    let source = running_harness::main_source_to_build();
+    let binary = running_harness::build_harness(HARNESS, source)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    let failure = running_harness::relaunch_into(&binary, &relaunch_args());
+    Err(anyhow::Error::msg(format!(
+        "could not relaunch into {}: {failure}",
+        binary.display()
+    )))
+}
+
+/// Returns this process's arguments without the `--rebuild` that asked for the Rebuild, so the
+/// rebuilt binary does not rebuild again.
+fn relaunch_args() -> Vec<String> {
+    args_without(std::env::args().skip(1), "--rebuild")
+}
+
+/// Returns the arguments in `args` without any equal to `flag`.
+fn args_without(args: impl Iterator<Item = String>, flag: &str) -> Vec<String> {
+    args.filter(|argument| argument != flag).collect()
 }
 
 /// Runs sstack with the process's arguments and reports how it went.
@@ -104,6 +137,26 @@ mod tests {
     fn scratch_can_be_asked_for() {
         assert!(!args(&[]).scratch);
         assert!(args(&["--scratch"]).scratch);
+    }
+
+    #[test]
+    fn rebuild_can_be_asked_for() {
+        assert!(!args(&[]).rebuild);
+        assert!(args(&["--rebuild"]).rebuild);
+    }
+
+    #[test]
+    fn relaunch_arguments_drop_the_rebuild_flag() {
+        let args = args_without(
+            [
+                "--resume".to_owned(),
+                "5".to_owned(),
+                "--rebuild".to_owned(),
+            ]
+            .into_iter(),
+            "--rebuild",
+        );
+        assert_eq!(args, ["--resume", "5"]);
     }
 
     #[test]

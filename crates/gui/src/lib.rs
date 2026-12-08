@@ -60,6 +60,10 @@ struct Args {
     /// View in the saved Layout, which opens one for it if it has none.
     #[arg(long, num_args = 0..=1, default_missing_value = LATEST)]
     resume: Option<String>,
+    /// Rebuild the Harness Source from its main checkout and relaunch this interface, without
+    /// opening a window first.
+    #[arg(long)]
+    rebuild: bool,
 }
 
 impl Args {
@@ -98,12 +102,50 @@ pub fn run_from_command_line() -> ExitCode {
 /// reads why in the terminal they started from. So does a relaunch that fails, since the window
 /// is gone by then.
 fn run(args: &Args) -> Result<()> {
+    if args.rebuild {
+        return rebuild();
+    }
     let ready = ready(args)?;
     let rebuilt = Arc::clone(&ready.relaunch);
     application(ready).run()?;
     rebuilt.get().map_or(Ok(()), |rebuilt| {
         Err(relaunch(&rebuilt.binary, &args.relaunch(&rebuilt.session)))
     })
+}
+
+/// Builds the Harness Source from its main checkout and replaces this process with the new
+/// `sstack-gui`, started with this run's arguments without `--rebuild`, so the rebuilt harness
+/// opens fresh.
+fn rebuild() -> Result<()> {
+    let source = running_harness::main_source_to_build();
+    let binary = build_now(source)?;
+    let failure = running_harness::relaunch_into(&binary, &relaunch_args());
+    Err(anyhow!(
+        "could not relaunch into {}: {failure}",
+        binary.display()
+    ))
+}
+
+/// Runs the asynchronous build to its end on a temporary runtime, because `--rebuild` acts before
+/// iced starts its own.
+fn build_now(source: PathBuf) -> Result<PathBuf> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime
+        .block_on(running_harness::build_harness(HARNESS, source))
+        .map_err(anyhow::Error::msg)
+}
+
+/// Returns this process's arguments without the `--rebuild` that asked for the Rebuild, so the
+/// rebuilt binary does not rebuild again.
+fn relaunch_args() -> Vec<String> {
+    args_without(std::env::args().skip(1), "--rebuild")
+}
+
+/// Returns the arguments in `args` without any equal to `flag`.
+fn args_without(args: impl Iterator<Item = String>, flag: &str) -> Vec<String> {
+    args.filter(|argument| argument != flag).collect()
 }
 
 /// Replaces this process with `binary`, started with `args`, returning why it could not.
@@ -507,6 +549,26 @@ mod tests {
         let chosen = args(&["--connection", "work", "--model", "m"]);
         assert_eq!(chosen.connection.as_deref(), Some("work"));
         assert_eq!(chosen.model.as_deref(), Some("m"));
+    }
+
+    #[test]
+    fn rebuild_can_be_asked_for() {
+        assert!(!args(&[]).rebuild);
+        assert!(args(&["--rebuild"]).rebuild);
+    }
+
+    #[test]
+    fn relaunch_arguments_drop_the_rebuild_flag() {
+        let kept = args_without(
+            [
+                "--resume".to_owned(),
+                "5".to_owned(),
+                "--rebuild".to_owned(),
+            ]
+            .into_iter(),
+            "--rebuild",
+        );
+        assert_eq!(kept, ["--resume", "5"]);
     }
 
     #[test]

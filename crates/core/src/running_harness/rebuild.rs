@@ -83,13 +83,27 @@ pub fn source_to_build(checkout: Checkout, worktree: &Path) -> Result<PathBuf, S
     source_from(&source_dir(), checkout, worktree)
 }
 
+/// Returns the main checkout of the Harness Source to build for a Rebuild asked for outside any
+/// Session. It is the checkout the running code was built from, or its main checkout if that was
+/// a Session's worktree.
+#[must_use]
+pub fn main_source_to_build() -> PathBuf {
+    main_checkout_of(&source_dir()).to_owned()
+}
+
 /// Returns what [`source_to_build`] does, for code built from the checkout `built_from`.
 fn source_from(built_from: &Path, checkout: Checkout, worktree: &Path) -> Result<PathBuf, String> {
-    let home = workspace::main_checkout_of(built_from).unwrap_or(built_from);
+    let home = main_checkout_of(built_from);
     match checkout {
         Checkout::Main => Ok(home.to_owned()),
         Checkout::Worktree => worktree_source(home, worktree),
     }
+}
+
+/// Returns the main checkout of the Harness Source that `built_from` belongs to, or `built_from`
+/// itself when it is not a Session's worktree.
+fn main_checkout_of(built_from: &Path) -> &Path {
+    workspace::main_checkout_of(built_from).unwrap_or(built_from)
 }
 
 /// Returns `worktree`, a Session's worktree, if it is one of the Harness Source whose main
@@ -226,6 +240,14 @@ mod tests {
     }
 
     #[test]
+    fn a_rebuild_outside_a_session_builds_the_main_checkout_not_the_worktree() {
+        assert_eq!(
+            main_source_to_build(),
+            main_checkout_of(&source_dir()).to_owned()
+        );
+    }
+
+    #[test]
     fn build_information_names_the_binary_and_this_source() {
         let binary = Binary {
             package: "sstack-gui",
@@ -276,6 +298,14 @@ mod tests {
             let built = source_from(built_from, Checkout::Main, elsewhere);
             assert_eq!(built.as_deref(), Ok(home.path()));
         }
+    }
+
+    #[test]
+    fn the_main_checkout_is_found_for_code_built_in_a_worktree() {
+        let home = tempfile::tempdir().unwrap();
+        let built_in_worktree = workspace::worktree_path(home.path(), "7");
+        assert_eq!(main_checkout_of(&built_in_worktree), home.path());
+        assert_eq!(main_checkout_of(home.path()), home.path());
     }
 
     #[test]
