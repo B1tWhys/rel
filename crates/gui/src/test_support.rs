@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, bail};
+use iced::Task;
 use iced::futures::future::{self, BoxFuture, FutureExt};
 use iced::widget::text_editor::{Action, Edit};
 use sstack::agent::{Agent, AgentConfig};
@@ -221,6 +222,8 @@ pub struct TestSessions {
     next: u32,
     /// Why archiving would lose work, if it would.
     pub unfinished: Option<String>,
+    /// Why putting a Session away fails after the check has passed, if it does.
+    pub archive_error: Option<String>,
     /// Whether opening any Session fails.
     pub broken: bool,
     /// The Skills a new Session could run, which none can until a test adds some.
@@ -240,6 +243,7 @@ impl TestSessions {
             scripts: VecDeque::new(),
             next: 2,
             unfinished: None,
+            archive_error: None,
             broken: false,
             skills: Vec::new(),
             vim: false,
@@ -320,9 +324,14 @@ impl Sessions for TestSessions {
         }
     }
 
-    fn archive(&mut self, id: &str) -> Result<()> {
-        self.done.borrow_mut().archived.push(id.to_owned());
-        Ok(())
+    fn archive_in_background(&mut self, id: String) -> Task<Message> {
+        let outcome = if let Some(error) = &self.archive_error {
+            Err(error.clone())
+        } else {
+            self.done.borrow_mut().archived.push(id.clone());
+            Ok(())
+        };
+        Task::done(Message::Archived(id, outcome))
     }
 
     fn rename(&mut self, _id: &str, name: Option<&str>) -> Result<()> {

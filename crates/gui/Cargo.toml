@@ -26,6 +26,7 @@ serde_json = "1"
 sstack = { path = "../core", default-features = false }
 sstack-tools = { path = "../tools" }
 tempfile = "3"
+tokio = { version = "1", features = ["rt"] }
 
 [dev-dependencies]
 iced_test = "0.14"

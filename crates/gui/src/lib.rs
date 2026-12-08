@@ -19,7 +19,7 @@ mod window;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Result, anyhow, bail};
 use clap::Parser;
@@ -149,6 +149,7 @@ fn ready(args: &Args) -> Result<Ready> {
         main,
         started_in,
         containers: Arc::new(Containers::detect()),
+        archive_lock: Arc::new(Mutex::new(())),
     };
     let mut stored = listed_sessions(&sessions.main, &sessions.store)?;
     stored.extend(sessions.store.list_scratch()?);
@@ -184,6 +185,8 @@ struct LiveSessions {
     /// The container runtime shared by every Session's Sandbox, so that the runtime is chosen and
     /// the image built once.
     containers: Arc<Containers>,
+    /// Serializes archives, so git never deletes branches while another archive changes them.
+    archive_lock: Arc<Mutex<()>>,
 }
 
 impl Sessions for LiveSessions {
@@ -239,11 +242,23 @@ impl Sessions for LiveSessions {
         }
     }
 
-    fn archive(&mut self, id: &str) -> Result<()> {
-        if !self.store.is_scratch(id) {
-            workspace::remove_worktree(&self.main, id)?;
-        }
-        Ok(self.store.archive(id)?)
+    fn archive_in_background(&mut self, id: String) -> Task<Message> {
+        let main = self.main.clone();
+        let store = self.store.clone();
+        let lock = Arc::clone(&self.archive_lock);
+        let reported_id = id.clone();
+        let task = async move {
+            let joined = tokio::task::spawn_blocking(move || {
+                let _held = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                put_away(&main, &store, &id).map_err(|error| error.to_string())
+            })
+            .await;
+            match joined {
+                Ok(outcome) => outcome,
+                Err(error) => Err(error.to_string()),
+            }
+        };
+        Task::perform(task, move |outcome| Message::Archived(reported_id, outcome))
     }
 
     fn rename(&mut self, id: &str, name: Option<&str>) -> Result<()> {
@@ -265,6 +280,21 @@ impl Sessions for LiveSessions {
         }
         Some(self.worktree_path(id).unwrap_or_else(|| self.main.clone()))
     }
+}
+
+/// Puts the Session with id `id` away: a project Session's worktree is deleted from the project
+/// checked out at `main`, along with any work there, and either kind's log moves into the
+/// archive of the directory that holds it. Blocks until done, which can take seconds.
+///
+/// # Errors
+/// Returns an error if git refuses to delete the worktree, or the log cannot be moved. If the
+/// worktree survives, the log stays where it was.
+fn put_away(main: &Path, store: &SessionStore, id: &str) -> Result<()> {
+    if !store.is_scratch(id) {
+        workspace::remove_worktree(main, id)?;
+    }
+    store.archive(id)?;
+    Ok(())
 }
 
 /// Builds `sstack-gui` from the checkout of the Harness Source at `source` for a Rebuild, ending
@@ -393,7 +423,65 @@ mod tests {
             main: main.to_owned(),
             started_in: main.to_owned(),
             containers: Arc::new(Containers::new(Vec::new())),
+            archive_lock: Arc::new(Mutex::new(())),
         }
+    }
+
+    /// Runs git in `root` with `args`, which must succeed.
+    ///
+    /// # Panics
+    /// Panics if git cannot run or fails.
+    fn git(root: &Path, args: &[&str]) {
+        let mut command = std::process::Command::new("git");
+        command.arg("-C").arg(root).args(args);
+        for name in workspace::REPOSITORY_ENV {
+            command.env_remove(name);
+        }
+        assert!(command.status().unwrap().success());
+    }
+
+    /// Runs what `task` asks of iced, returning the messages it sends the window. Never ends if
+    /// the task never does.
+    async fn produced(task: Task<Message>) -> Vec<Message> {
+        let Some(actions) = runtime::task::into_stream(task) else {
+            return Vec::new();
+        };
+        actions
+            .filter_map(|action| async move {
+                match action {
+                    runtime::Action::Output(message) => Some(message),
+                    _ => None,
+                }
+            })
+            .collect()
+            .await
+    }
+
+    #[tokio::test]
+    async fn archiving_a_project_session_runs_in_the_background_and_removes_its_worktree() {
+        let dir = TempDir::new().unwrap();
+        let main = dir.path().join("main");
+        let scratch = dir.path().join("scratch");
+        std::fs::create_dir_all(&main).unwrap();
+        std::fs::create_dir_all(&scratch).unwrap();
+        git(&main, &["init", "-q", "-b", "main"]);
+        git(&main, &["config", "user.email", "test@example.com"]);
+        git(&main, &["config", "user.name", "Test"]);
+        git(&main, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        let worktree = workspace::create_worktree(&main, "1").unwrap();
+        std::fs::write(session::session_path(&main, "1"), "").unwrap();
+        let mut sessions = live_sessions(&main, &scratch);
+
+        let task = sessions.archive_in_background("1".into());
+        let messages = produced(task).await;
+
+        let [Message::Archived(id, Ok(()))] = messages.as_slice() else {
+            panic!("the archive should finish: {messages:?}");
+        };
+        assert_eq!(id, "1");
+        assert!(!worktree.exists());
+        assert!(!session::session_path(&main, "1").exists());
+        assert!(session::restore_session(&main, "1").unwrap());
     }
 
     #[test]

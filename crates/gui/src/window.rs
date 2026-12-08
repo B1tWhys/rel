@@ -193,11 +193,11 @@ pub trait Sessions {
     /// Fails if there is work to lose, or if that cannot be told.
     fn check_archive(&self, id: &str) -> Result<()>;
 
-    /// Puts the Session with id `id` away, deleting its worktree and any work there.
-    ///
-    /// # Errors
-    /// Fails if the Session could not be put away.
-    fn archive(&mut self, id: &str) -> Result<()>;
+    /// Starts putting the Session with id `id` away in the background, returning the task that
+    /// reports the outcome. The window calls this once [`Sessions::check_archive`] has passed,
+    /// and takes the Session off the window at once, so the slow deletion of its worktree never
+    /// holds up the screen.
+    fn archive_in_background(&mut self, id: String) -> Task<Message>;
 
     /// Stores `name` as the Session Name of the Session with id `id`, so that it lasts beyond this
     /// run. With `None`, the Session is known by its first prompt again.
@@ -264,6 +264,9 @@ pub struct Window {
     layout: Layout<Content>,
     /// Where Sessions are opened, archived and renamed.
     sessions: Box<dyn Sessions>,
+    /// Sessions whose archive is under way, kept until the archive finishes so that a failed one
+    /// can be listed again.
+    archiving: Vec<TrackedSession>,
     /// How the window builds `sstack-gui` for a Rebuild.
     build: Build,
     /// The build a Rebuild started, while it runs. Dropping it stops the build.
@@ -403,6 +406,8 @@ pub enum Message {
     /// The person asked to put the Session on screen away, as `/archive` does, which refuses if
     /// that would lose work.
     Archive,
+    /// Putting the Session with this id away finished, or failed and it is back in the list.
+    Archived(String, Result<(), String>),
     /// The person asked for the Session that has waited longest for them.
     LongestWaiting,
     /// Time passed, so how long each Session has waited needs redrawing.
@@ -434,6 +439,7 @@ impl Window {
             views: stored.into_iter().map(TrackedSession::stored).collect(),
             layout: Layout::new(),
             sessions,
+            archiving: Vec::new(),
             build,
             building: None,
             relaunch,
@@ -577,6 +583,10 @@ impl Window {
             Message::JumpToEnd => self.jump_to_end(),
             Message::Interrupt => self.interrupt(),
             Message::Built(built) => self.built(built),
+            Message::Archived(id, outcome) => {
+                self.archived(&id, outcome);
+                Task::none()
+            }
             Message::Rebuild => self.command("/rebuild --worktree"),
             Message::CloseRequested => self.close(),
             Message::Menu(event) => self.menu_event(event),
@@ -1642,17 +1652,10 @@ impl Window {
         } else {
             self.sessions.check_archive(&id)
         };
-        let archived = allowed.and_then(|()| self.sessions.archive(&id));
-        if let Err(error) = archived {
+        if let Err(error) = allowed {
             return self.notice(format!("not archived: {error}"));
         }
-        if let Some(panel) = self.panel_of(&id) {
-            self.change_layout(|layout| {
-                layout.close(panel);
-            });
-        }
-        self.views.retain(|view| view.id() != id);
-        self.keyboard_to_focused()
+        self.put_away(&id)
     }
 
     /// Puts the Session with id `id` away, wherever it is shown, unless that would lose work. The
@@ -1661,18 +1664,43 @@ impl Window {
         if self.position(id).is_none() {
             return Task::none();
         }
-        let allowed = self.sessions.check_archive(id);
-        let archived = allowed.and_then(|()| self.sessions.archive(id));
-        if let Err(error) = archived {
+        if let Err(error) = self.sessions.check_archive(id) {
             return self.notice(format!("not archived: {error}"));
         }
-        if let Some(panel) = self.panel_of(id) {
+        self.put_away(id)
+    }
+
+    /// Starts putting the Session with id `id` away and takes it off the window at once, so that
+    /// the slow part, deleting its worktree, runs without holding up the screen. Returns the task
+    /// that reports the outcome, which puts the Session back if it failed.
+    fn put_away(&mut self, id: &str) -> Task<Message> {
+        let id = id.to_owned();
+        let task = self.sessions.archive_in_background(id.clone());
+        if let Some(panel) = self.panel_of(&id) {
             self.change_layout(|layout| {
                 layout.close(panel);
             });
         }
-        self.views.retain(|view| view.id() != id);
-        self.keyboard_to_focused()
+        if let Some(index) = self.position(&id) {
+            self.archiving.push(self.views.remove(index));
+        }
+        Task::batch([self.keyboard_to_focused(), task])
+    }
+
+    /// Acts on the end of putting the Session with id `id` away: forgets it, or if that failed,
+    /// lists it again and says why.
+    fn archived(&mut self, id: &str, outcome: Result<(), String>) {
+        let Some(index) = self.archiving.iter().position(|view| view.id() == id) else {
+            return;
+        };
+        let view = self.archiving.remove(index);
+        if let Err(error) = outcome {
+            self.views.push(view);
+            if self.shown().is_none() && self.recent_unstarted().is_none() {
+                self.put_on_screen(self.views.len() - 1);
+            }
+            let _ = self.notice(format!("not archived: {error}"));
+        }
     }
 
     /// Returns whether the focused Panel is a Session View.

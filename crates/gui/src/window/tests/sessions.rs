@@ -469,6 +469,66 @@ async fn work_that_would_be_lost_stops_archiving_unless_forced() {
 }
 
 #[tokio::test]
+async fn archiving_leaves_the_window_at_once_and_reports_when_it_finishes() {
+    let (_dir, mut window, done) = window_with(vec![], |_, _| {});
+
+    let task = send(&mut window, "/archive");
+
+    assert_eq!(done.borrow().archived, ["1"]);
+    assert_eq!(listed(&window), Vec::<String>::new());
+
+    let messages = produced(task).await;
+    let [Message::Archived(id, Ok(()))] = messages.as_slice() else {
+        panic!("the archive should finish: {messages:?}");
+    };
+    assert_eq!(id, "1");
+}
+
+#[tokio::test]
+async fn a_failed_archive_lists_the_session_again() {
+    let (_dir, mut window, _done) = window_with(vec![], |_, sessions| {
+        sessions.archive_error = Some("git said no".into());
+    });
+
+    let task = send(&mut window, "/archive");
+
+    assert_eq!(listed(&window), Vec::<String>::new());
+
+    let messages = produced(task).await;
+    let [Message::Archived(id, Err(error))] = messages.as_slice() else {
+        panic!("the archive should fail: {messages:?}");
+    };
+    assert_eq!(id, "1");
+    assert_eq!(error, "git said no");
+
+    let _ = window.update(Message::Archived(id.clone(), Err(error.clone())));
+
+    assert_eq!(listed(&window), ["1"]);
+    let failure = notice("not archived: git said no");
+    assert_eq!(blocks(&window), [failure]);
+}
+
+#[tokio::test]
+async fn a_failed_archive_stays_on_the_session_still_on_screen() {
+    let (_dir, mut window, _done) = window_with(vec![], |_, sessions| {
+        sessions.archive_error = Some("git said no".into());
+    });
+    start_new(&mut window);
+
+    let task = send(&mut window, "/archive");
+
+    let messages = produced(task).await;
+    let [Message::Archived(id, Err(error))] = messages.as_slice() else {
+        panic!("the archive should fail: {messages:?}");
+    };
+    assert_eq!(id, "2");
+    let _ = window.update(Message::Archived(id.clone(), Err(error.clone())));
+
+    assert_eq!(window.view_ref().id(), "1");
+    assert!(listed(&window).contains(&"2".to_owned()));
+}
+
+#[tokio::test]
 async fn archiving_a_session_beside_another_closes_its_session_view_and_opens_none() {
     let (_dir, mut window, done) = window_with(vec![], |_, _| {});
     start_new(&mut window);
