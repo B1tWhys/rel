@@ -68,6 +68,10 @@ _Avoid_: MVP, prototype
 
 ### Interfaces
 
+**Interface**:
+The TUI or the GUI. When the person says "interface" without naming one, they mean the GUI.
+_Avoid_: UI
+
 **Interactive Mode**:
 Running the Harness in a terminal so that a person works through the TUI, as opposed to Headless Mode.
 _Avoid_: TUI mode
