@@ -1533,6 +1533,44 @@ async fn copying_puts_the_text_on_the_clipboard() {
     assert_eq!(blocks(&window), []);
 }
 
+#[tokio::test]
+async fn the_layout_report_describes_the_layout_and_where_it_was_placed() {
+    let (_dir, window) = window(vec![]);
+
+    let area = Rect::new(
+        euclid::Point2D::new(0.0, 0.0),
+        euclid::Size2D::new(800.0, 600.0),
+    );
+    let report = window.layout_report(area);
+    let json = serde_json::to_value(report).unwrap();
+
+    assert_eq!(json["version"], json!(1));
+    assert_eq!(json["room"]["area"]["width"], json!(800.0));
+    assert_eq!(json["room"]["area"]["height"], json!(600.0));
+    assert_eq!(json["room"]["gap"], json!(SPACING));
+    assert_eq!(json["placed"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn copying_the_layout_puts_a_report_on_the_clipboard_and_tells_the_person() {
+    let (_dir, mut window) = window(vec![]);
+
+    let area = Rect::new(
+        euclid::Point2D::new(0.0, 0.0),
+        euclid::Size2D::new(800.0, 600.0),
+    );
+    let _ = window.placed(area);
+    let task = window.update(Message::CopyLayout);
+
+    assert_eq!(task.units(), 1);
+    assert_eq!(
+        blocks(&window),
+        [Block::Notice(
+            "Layout copied. Paste it into your bug report.".into()
+        )]
+    );
+}
+
 /// Passes `reports` to `window` until the running Turn puts the model's Questions to the person.
 async fn until_questioned(
     window: &mut Window,

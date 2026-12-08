@@ -1106,4 +1106,5 @@ fn a_panel_is_written_as_its_number() {
     assert_eq!(PanelId(7).to_string(), "7");
 }
 
+mod report;
 mod saved;

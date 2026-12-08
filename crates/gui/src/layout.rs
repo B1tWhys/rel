@@ -10,6 +10,7 @@ mod edit;
 mod focus;
 mod moving;
 mod place;
+mod report;
 mod resize;
 mod saved;
 mod tabs;
@@ -21,6 +22,7 @@ mod tree;
 use std::fmt;
 
 pub use place::{Placed, Rect, Room};
+pub use report::LayoutReport;
 pub use resize::{Border, Point};
 pub use saved::Saved;
 use serde::{Deserialize, Serialize};

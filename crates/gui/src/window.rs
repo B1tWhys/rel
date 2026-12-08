@@ -19,6 +19,7 @@ mod tab_bar;
 mod tiles;
 mod unstarted;
 
+use std::cell::Cell;
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -55,7 +56,7 @@ use sstack::workspace::Checkout;
 use tiles::{OUTLINE_WIDTH, Tiles};
 
 use crate::asked::Controls;
-use crate::layout::{Border, Layout, PanelId, Placed, Point, Rect, Room, Saved};
+use crate::layout::{Border, Layout, LayoutReport, PanelId, Placed, Point, Rect, Room, Saved};
 use crate::reports::Reports;
 use crate::transcript::{CommandAnswer, Handlers};
 use crate::vim_prompt::KeyOutcome;
@@ -286,6 +287,9 @@ pub struct Window {
     /// release. The Layout is not saved meanwhile, whatever else happens, so that a drag is
     /// written once.
     dragging: bool,
+    /// The area the Layout last filled when the window drew it, which a copied Layout report
+    /// places the Panels in. Missing until the window has drawn once.
+    last_area: Cell<Option<Rect>>,
 }
 
 /// Something that happened in the window, for [`Window::update`] to act on.
@@ -407,6 +411,9 @@ pub enum Message {
     SwitchConnection(String),
     /// The person asked to put the Session on screen's worktree path on the clipboard.
     CopyWorktreePath(String),
+    /// The person asked to put a report of the Layout on the clipboard, to paste into a bug
+    /// report.
+    CopyLayout,
     /// The person asked to put the Session on screen away, as `/archive` does, which refuses if
     /// that would lose work.
     Archive,
@@ -450,6 +457,7 @@ impl Window {
             rebuild_asked_in: None,
             layout_file,
             dragging: false,
+            last_area: Cell::new(None),
         };
         let first = first.map(|first| window.adopt(first));
         match window.layout_file.read() {
@@ -543,6 +551,27 @@ impl Window {
         }
     }
 
+    /// Returns the Layout in the form a bug report pastes, placed in `area` as the window drew
+    /// it, with each Content Panel saved as the window saves it.
+    fn layout_report(&self, area: Rect) -> LayoutReport<SavedContent> {
+        self.layout.report(room(area), SavedContent::of)
+    }
+
+    /// Copies a report of the Layout as the window last drew it to the clipboard, and tells the
+    /// person where to paste it. If the report cannot be written as JSON, the person is told why
+    /// instead.
+    fn copy_layout(&mut self) -> Task<Message> {
+        let area = self.last_area.get().unwrap_or_else(Rect::zero);
+        let report = self.layout_report(area);
+        match serde_json::to_string_pretty(&report) {
+            Ok(json) => Task::batch([
+                self.notice("Layout copied. Paste it into your bug report.".to_owned()),
+                clipboard::write(json),
+            ]),
+            Err(error) => self.notice(format!("could not copy the Layout: {error}")),
+        }
+    }
+
     /// Acts on `message`, returning what iced should do next.
     fn act(&mut self, message: Message) -> Task<Message> {
         match message {
@@ -579,6 +608,7 @@ impl Window {
             Message::Answer(answer) => self.on_screen_do(|view| view.answer(answer)),
             Message::OpenLink(uri) => self.open_link(&uri),
             Message::Copy(words) => clipboard::write(words),
+            Message::CopyLayout => self.copy_layout(),
             Message::ToggleTool(index) => self.on_screen_do(|view| view.toggle_tool(index)),
             message @ (Message::Choose { .. }
             | Message::Write { .. }
@@ -972,8 +1002,10 @@ impl Window {
     }
 
     /// Returns where each Content Panel on show goes when the Layout fills `area`, and where
-    /// the tab bar of each Tab Panel on show goes, told apart by its Tab Panel.
+    /// the tab bar of each Tab Panel on show goes, told apart by its Tab Panel. The window
+    /// remembers `area`, so that a copied Layout report can place the Panels as it drew them.
     fn placed(&self, area: Rect) -> Vec<Placed> {
+        self.last_area.set(Some(area));
         let mut placed = self.layout.place(room(area));
         placed.extend(self.layout.tab_bars(room(area)));
         placed

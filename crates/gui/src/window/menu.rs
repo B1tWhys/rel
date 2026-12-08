@@ -170,6 +170,7 @@ pub fn session_bar<'a>(
         space::horizontal(),
         connection,
         scratch,
+        copy_layout_button(),
     ])
 }
 
@@ -182,7 +183,8 @@ pub fn list_bar(menu: &Menu) -> Element<'static, Message> {
     bar(row![
         type_button(PanelType::SessionsList, menu),
         new,
-        space::horizontal()
+        space::horizontal(),
+        copy_layout_button(),
     ])
 }
 
@@ -191,7 +193,8 @@ pub fn list_bar(menu: &Menu) -> Element<'static, Message> {
 pub fn demo_bar(menu: &Menu) -> Element<'static, Message> {
     bar(row![
         type_button(PanelType::CodingDemo, menu),
-        space::horizontal()
+        space::horizontal(),
+        copy_layout_button(),
     ])
 }
 
@@ -223,6 +226,15 @@ fn type_button(current: PanelType, menu: &Menu) -> Element<'static, Message> {
         *menu == Menu::PanelTypes,
         Message::Menu(MenuEvent::PanelTypes),
     )
+}
+
+/// Draws the button that copies a report of the Layout to the clipboard, which every Content
+/// Panel's bar shows at its right end.
+fn copy_layout_button() -> Element<'static, Message> {
+    button("Copy layout")
+        .style(theme::quiet)
+        .on_press(Message::CopyLayout)
+        .into()
 }
 
 /// Draws a button in a bar that opens a part of the menu by sending `message`, drawn as pressed
@@ -405,6 +417,37 @@ mod tests {
     /// Returns where `ui` draws the text `words`, which a test that calls this counts on.
     fn drawn(ui: &mut iced_test::Simulator<'_, Message>, words: &str) -> iced::Rectangle {
         ui.find(words).expect("the words should be drawn").bounds()
+    }
+
+    /// Asserts that `ui` has sent only the message that copies the Layout, from a bar's Copy
+    /// layout button.
+    fn copies_layout(ui: iced_test::Simulator<'_, Message>) {
+        let messages: Vec<_> = ui.into_messages().collect();
+        assert!(
+            matches!(messages.as_slice(), [Message::CopyLayout]),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn every_bar_copies_the_layout() {
+        let actions = Actions {
+            interruptible: false,
+            rebuildable: false,
+            scratch: false,
+        };
+
+        let mut session = iced_test::simulator(session_bar(&Menu::Closed, None, &actions));
+        let _ = session.click("Copy layout").unwrap();
+        copies_layout(session);
+
+        let mut list = iced_test::simulator(list_bar(&Menu::Closed));
+        let _ = list.click("Copy layout").unwrap();
+        copies_layout(list);
+
+        let mut demo = iced_test::simulator(demo_bar(&Menu::Closed));
+        let _ = demo.click("Copy layout").unwrap();
+        copies_layout(demo);
     }
 
     #[test]
