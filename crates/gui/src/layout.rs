@@ -150,8 +150,9 @@ impl<C> Panel<C> {
 
 /// The tree of Panels that fills a GUI window, with the one Panel that has focus.
 ///
-/// Focus rests on any Panel, not only on a Content Panel, and an operation acts on the focused
-/// Panel with everything inside it. A Layout with any Panel in it always has a focused one.
+/// Focus rests on any Panel but the outermost one while it has Panels inside it, not only on a
+/// Content Panel, and an operation acts on the focused Panel with everything inside it. A Layout
+/// with any Panel in it always has a focused one.
 ///
 /// ```text
 /// Split Panel (horizontal)

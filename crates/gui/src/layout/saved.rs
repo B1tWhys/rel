@@ -20,7 +20,8 @@ pub struct Saved<S> {
     /// The Panel that holds every other. Missing for an empty Layout.
     root: Option<SavedPanel<S>>,
     /// The way from the outermost Panel down to the focused one: which child to take at each
-    /// level, counting from 0. Empty when the outermost Panel has focus, or the Layout is empty.
+    /// level, counting from 0. Empty when the outermost Panel has focus and no Panels inside it,
+    /// or the Layout is empty.
     focus: Vec<usize>,
     /// Every Content Panel, starting with the one that had focus last, each by its place among
     /// the Content Panels in the order they are drawn, counting from 0.
@@ -186,6 +187,9 @@ impl<C> Layout<C> {
             if !layout.recency.contains(&leaf) {
                 layout.recency.push(leaf);
             }
+        }
+        if focus.is_empty() {
+            layout.focused = None;
         }
         layout.root = root;
         layout.tidy();

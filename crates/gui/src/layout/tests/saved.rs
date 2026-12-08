@@ -77,6 +77,24 @@ fn an_empty_layout_comes_back_empty() {
 }
 
 #[test]
+fn focus_on_the_outermost_panel_comes_back_on_a_content_panel_inside_it() {
+    let panel = |letter: char, share: f32| json!({ "share": share, "node": { "content": letter } });
+    let restored = from_json(json!({
+        "root": {
+            "share": 1.0,
+            "node": { "split": { "axis": "horizontal", "children": [
+                panel('a', 1.0),
+                panel('b', 1.0),
+            ] } },
+        },
+        "focus": [],
+        "recency": [1, 0],
+    }));
+
+    assert_eq!(tree(&restored), "h[a b*]");
+}
+
+#[test]
 fn a_panel_waiting_for_a_second_child_comes_back_as_its_child() {
     let mut layout = layout("h[a* b]");
     layout.split(Axis::Vertical);

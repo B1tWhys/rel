@@ -33,9 +33,13 @@ impl<C> Panel<C> {
 
 impl<C> Layout<C> {
     /// Gives focus to the Panel `id`, which also brings it on show if it is in a tab that is
-    /// not. Does nothing if the Layout has no such Panel.
+    /// not. Does nothing if the Layout has no such Panel, or if `id` is the outermost Panel and
+    /// has Panels inside it: focus never rests on the whole tree.
     pub fn focus(&mut self, id: PanelId) {
-        if self.panel(id).is_none() {
+        let Some(panel) = self.panel(id) else {
+            return;
+        };
+        if self.is_outermost(id) && !panel.children().is_empty() {
             return;
         }
         self.focused = Some(id);
@@ -53,7 +57,8 @@ impl<C> Layout<C> {
     }
 
     /// Gives focus to the Panel directly around the focused one, so that the next operation acts
-    /// on all of it. Does nothing at the outermost Panel.
+    /// on all of it. Does nothing at the outermost Panel, or where the next Panel around is the
+    /// outermost one, since focus never rests on the whole tree.
     pub fn focus_parent(&mut self) {
         let parent = self.focused.and_then(|id| self.parent(id)).map(Panel::id);
         if let Some(parent) = parent {

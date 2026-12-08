@@ -141,6 +141,11 @@ impl<C> Layout<C> {
         Some(root.at(above))
     }
 
+    /// Returns whether `id` is the outermost Panel, the one that holds every other.
+    pub(super) fn is_outermost(&self, id: PanelId) -> bool {
+        self.root.as_ref().is_some_and(|root| root.id == id)
+    }
+
     /// Returns where `id` is among the Panels directly inside `parent`, counting from 0.
     pub(super) fn index_in(&self, parent: PanelId, id: PanelId) -> Option<usize> {
         let children = self.panel(parent)?.children();

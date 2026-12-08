@@ -443,7 +443,11 @@ async fn the_outline_goes_around_a_focused_split_panel_as_a_whole() {
     let both = above.rect.union(&below.rect);
     assert_eq!(window.outline(area()), Some(both.inflate(OUTSET, OUTSET)));
     window.layout.focus_parent();
-    assert_eq!(window.outline(area()), Some(area().inflate(OUTSET, OUTSET)));
+    assert_eq!(
+        window.outline(area()),
+        Some(both.inflate(OUTSET, OUTSET)),
+        "the outermost Panel never takes focus"
+    );
     close_every_panel(&mut window);
     assert_eq!(window.outline(area()), None);
 }
@@ -451,17 +455,20 @@ async fn the_outline_goes_around_a_focused_split_panel_as_a_whole() {
 #[tokio::test]
 async fn the_window_draws_the_outline_where_focus_is() {
     let (_dir, mut window) = two_sessions();
+    window.layout.split(Axis::Vertical);
+    let _ = window.update(Message::NewSession);
+    let new_panel = window.layout.focused().unwrap();
     let mut frames = pictures();
 
     let content = frames.picture(&window);
     window.layout.focus_parent();
     assert!(
         frames.picture(&window) != content,
-        "the outline is around every Panel"
+        "the outline is around the split Panel"
     );
-    let _ = window.update(Message::Show("2".into()));
+    window.layout.focus(new_panel);
     assert!(
         frames.picture(&window) == content,
-        "the outline is back where it was"
+        "the outline is back around the Content Panel"
     );
 }

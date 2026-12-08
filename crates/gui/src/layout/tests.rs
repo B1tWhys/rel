@@ -417,19 +417,31 @@ fn focus_leaves_a_focused_split_as_one() {
 }
 
 #[test]
-fn focus_goes_to_the_panel_around_until_the_outermost() {
+fn focus_goes_to_the_panel_around_but_not_the_outermost() {
     let mut layout = layout("h[a v[b c*]]");
     layout.focus_parent();
     assert_eq!(tree(&layout), "h[a v[b c]*]");
     layout.focus_parent();
-    assert_eq!(tree(&layout), "h[a v[b c]]*");
+    assert_eq!(
+        tree(&layout),
+        "h[a v[b c]*]",
+        "the outermost Panel never takes focus"
+    );
     layout.focus_parent();
-    assert_eq!(tree(&layout), "h[a v[b c]]*");
+    assert_eq!(tree(&layout), "h[a v[b c]*]");
 }
 
 #[test]
 fn focusing_a_panel_that_is_not_there_changes_nothing() {
     assert_eq!(after("h[a b*]", |layout| layout.focus(NOWHERE)), "h[a b*]");
+}
+
+#[test]
+fn focus_never_rests_on_the_outermost_panel_with_panels_inside_it() {
+    let mut layout = layout("h[a b*]");
+    let root = layout.root().unwrap().id();
+    layout.focus(root);
+    assert_eq!(tree(&layout), "h[a b*]");
 }
 
 #[test]
@@ -669,7 +681,11 @@ fn a_focused_split_panel_fills_the_room_of_the_panels_inside_it() {
     layout.focus_parent();
     assert_eq!(focused_room(&layout), Some([110.0, 0.0, 100.0, 100.0]));
     layout.focus_parent();
-    assert_eq!(focused_room(&layout), Some([0.0, 0.0, 210.0, 100.0]));
+    assert_eq!(
+        focused_room(&layout),
+        Some([110.0, 0.0, 100.0, 100.0]),
+        "the outermost Panel never takes focus"
+    );
 }
 
 #[test]

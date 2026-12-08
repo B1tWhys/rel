@@ -111,7 +111,7 @@ async fn closing_the_focused_panel_closes_everything_inside_it_and_no_session() 
     assert_eq!(window.views.len(), 2);
 
     pressed(&mut window, [LayoutKey::FocusParent, LayoutKey::Close]);
-    assert_eq!(shape(&window), "empty");
+    assert_eq!(shape(&window), "list*");
     assert_eq!(window.views.len(), 2);
     pressed(&mut window, [LayoutKey::Close, LayoutKey::FocusParent]);
     assert_eq!(shape(&window), "empty");
@@ -146,11 +146,15 @@ async fn layout_keys_work_with_focus_on_a_sessions_list_or_a_split_panel() {
     pressed(&mut window, [LayoutKey::Move(Direction::Right)]);
     assert_eq!(shape(&window), "h[1 list* 2]");
     pressed(&mut window, [LayoutKey::FocusParent]);
-    assert_eq!(shape(&window), "h[1 list 2]*");
+    assert_eq!(
+        shape(&window),
+        "h[1 list* 2]",
+        "the outermost Panel never takes focus"
+    );
     pressed(&mut window, [LayoutKey::Focus(Direction::Right)]);
-    assert_eq!(shape(&window), "h[1 list 2]*", "nothing is beside it");
+    assert_eq!(shape(&window), "h[1 list 2*]");
     pressed(&mut window, [LayoutKey::Close]);
-    assert_eq!(shape(&window), "empty");
+    assert_eq!(shape(&window), "h[1 list*]");
 }
 
 #[tokio::test]
@@ -266,11 +270,14 @@ async fn command_w_closes_the_focused_session_view_or_sessions_list_and_no_sessi
 #[tokio::test]
 async fn command_w_closes_a_focused_split_panel_with_everything_inside_it() {
     let (_dir, mut window) = two_sessions();
+    pressed(&mut window, [LayoutKey::Split(Axis::Vertical)]);
+    let _ = window.update(Message::NewSession);
     pressed(&mut window, [LayoutKey::FocusParent]);
+    assert_eq!(shape(&window), "h[list 1 v[2 new]*]");
 
     heard(&mut window, command_w());
 
-    assert_eq!(shape(&window), "empty");
+    assert_eq!(shape(&window), "h[list 1*]");
     assert_eq!(window.views.len(), 2);
 }
 
@@ -326,7 +333,7 @@ async fn option_return_opens_an_empty_session_view_wherever_focus_is() {
 #[tokio::test]
 async fn option_return_opens_an_empty_session_view_in_an_empty_layout() {
     let (_dir, mut window) = window(vec![]);
-    pressed(&mut window, [LayoutKey::FocusParent, LayoutKey::Close]);
+    pressed(&mut window, [LayoutKey::Close, LayoutKey::Close]);
     assert_eq!(shape(&window), "empty");
 
     heard(&mut window, option_return());

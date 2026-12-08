@@ -292,9 +292,13 @@ async fn the_outline_of_a_content_panel_in_a_tab_stays_clear_of_the_tab_bar() {
 #[tokio::test]
 async fn a_border_below_a_tab_bar_is_where_the_panels_beside_it_are_placed() {
     let (_dir, mut window) = window(vec![]);
-    window.layout.focus_parent();
-    window.layout.arrange(Kind::Tabs);
-    assert_eq!(shape(&window), "t[h[list 1]*]");
+    pressed(&mut window, [LayoutKey::Split(Axis::Horizontal)]);
+    let _ = window.update(Message::NewSession);
+    pressed(
+        &mut window,
+        [LayoutKey::FocusParent, LayoutKey::Arrange(Kind::Tabs)],
+    );
+    assert_eq!(shape(&window), "t[list h[1 new]*]");
 
     let below_bar = on_border(&window, 300.0);
     assert_eq!(
