@@ -101,8 +101,38 @@ pub fn run_from_command_line() -> ExitCode {
 /// A first Session that cannot be opened fails here, before any window appears, so the person
 /// reads why in the terminal they started from. So does a relaunch that fails, since the window
 /// is gone by then.
+/// What a command-line Rebuild does, so tests can put a fake in its place.
+type RebuildAction = fn() -> Result<()>;
+
+/// The action a command-line Rebuild takes. The real one builds the main checkout and relaunches
+/// into the result.
+static REBUILD: Mutex<Option<RebuildAction>> = Mutex::new(None);
+
+/// Opens a window on the project of the current directory, in the Layout saved there, showing
+/// the Session the arguments ask for, which stays open until the person closes it, quits or
+/// rebuilds. After a Rebuild, the process becomes the new `sstack-gui` on the Session that was
+/// on screen and the Layout the window saved as it closed, once iced has torn down the window.
+///
+/// A first Session that cannot be opened fails here, before any window appears, so the person
+/// reads why in the terminal they started from. So does a relaunch that fails, since the window
+/// is gone by then.
 fn run(args: &Args) -> Result<()> {
     if args.rebuild {
+        let rebuild = *REBUILD
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_with(|| {
+                || {
+                    rebuild_with(
+                        RebuildPlan {
+                            source: running_harness::main_source_to_build(),
+                            relaunch_args: args_without(std::env::args().skip(1), "--rebuild"),
+                        },
+                        build_now,
+                        running_harness::relaunch_into,
+                    )
+                }
+            });
         return rebuild();
     }
     let ready = ready(args)?;
@@ -113,13 +143,24 @@ fn run(args: &Args) -> Result<()> {
     })
 }
 
-/// Builds the Harness Source from its main checkout and replaces this process with the new
-/// `sstack-gui`, started with this run's arguments without `--rebuild`, so the rebuilt harness
-/// opens fresh.
-fn rebuild() -> Result<()> {
-    let source = running_harness::main_source_to_build();
-    let binary = build_now(source)?;
-    let failure = running_harness::relaunch_into(&binary, &relaunch_args());
+/// What a Rebuild from the command line builds and how it relaunches.
+struct RebuildPlan {
+    /// The main checkout to build.
+    source: PathBuf,
+    /// The arguments for the relaunched binary, without the `--rebuild` that asked for it.
+    relaunch_args: Vec<String>,
+}
+
+/// Builds `plan.source` with `build`, then replaces this process with the built binary, started
+/// with `plan.relaunch_args`, as `relaunch` does. Returns why the relaunch could not happen,
+/// which is the only way this returns.
+fn rebuild_with(
+    plan: RebuildPlan,
+    build: fn(PathBuf) -> Result<PathBuf, String>,
+    relaunch: fn(&Path, &[String]) -> std::io::Error,
+) -> Result<()> {
+    let binary = build(plan.source).map_err(anyhow::Error::msg)?;
+    let failure = relaunch(&binary, &plan.relaunch_args);
     Err(anyhow!(
         "could not relaunch into {}: {failure}",
         binary.display()
@@ -128,19 +169,12 @@ fn rebuild() -> Result<()> {
 
 /// Runs the asynchronous build to its end on a temporary runtime, because `--rebuild` acts before
 /// iced starts its own.
-fn build_now(source: PathBuf) -> Result<PathBuf> {
+fn build_now(source: PathBuf) -> Result<PathBuf, String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
-        .build()?;
-    runtime
-        .block_on(running_harness::build_harness(HARNESS, source))
-        .map_err(anyhow::Error::msg)
-}
-
-/// Returns this process's arguments without the `--rebuild` that asked for the Rebuild, so the
-/// rebuilt binary does not rebuild again.
-fn relaunch_args() -> Vec<String> {
-    args_without(std::env::args().skip(1), "--rebuild")
+        .build()
+        .map_err(|error| error.to_string())?;
+    runtime.block_on(running_harness::build_harness(HARNESS, source))
 }
 
 /// Returns the arguments in `args` without any equal to `flag`.
@@ -555,6 +589,64 @@ mod tests {
     fn rebuild_can_be_asked_for() {
         assert!(!args(&[]).rebuild);
         assert!(args(&["--rebuild"]).rebuild);
+    }
+
+    #[test]
+    fn rebuilding_runs_the_rebuild_action() {
+        fn fake_rebuild() -> Result<()> {
+            Err(anyhow!("fake rebuild"))
+        }
+        *REBUILD.lock().unwrap() = Some(fake_rebuild);
+        let args = args(&["--rebuild"]);
+        let failure = run(&args).unwrap_err().to_string();
+        assert!(failure.contains("fake rebuild"), "{failure}");
+        *REBUILD.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn rebuilding_relaunches_into_the_built_binary() {
+        let plan = RebuildPlan {
+            source: PathBuf::from("/src"),
+            relaunch_args: vec!["--resume".to_owned()],
+        };
+        let outcome = rebuild_with(
+            plan,
+            |_source| Ok(PathBuf::from("/built/sstack-gui")),
+            |binary, relaunch| {
+                assert_eq!(binary, Path::new("/built/sstack-gui"));
+                assert_eq!(relaunch, ["--resume"]);
+                std::io::Error::new(std::io::ErrorKind::NotFound, "exec failed")
+            },
+        );
+
+        let failure = outcome.unwrap_err().to_string();
+        assert!(
+            failure.contains("could not relaunch into /built/sstack-gui"),
+            "{failure}"
+        );
+        assert!(failure.contains("exec failed"), "{failure}");
+    }
+
+    #[test]
+    fn rebuilding_stops_if_the_build_fails() {
+        let plan = RebuildPlan {
+            source: PathBuf::from("/src"),
+            relaunch_args: Vec::new(),
+        };
+        let outcome = rebuild_with(
+            plan,
+            |_source| Err("build broke".to_owned()),
+            |_, _| panic!("relaunch should not run"),
+        );
+
+        assert_eq!(outcome.unwrap_err().to_string(), "build broke");
+    }
+
+    #[test]
+    fn building_now_reports_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let failure = build_now(dir.path().to_owned()).unwrap_err();
+        assert_ne!(failure, "");
     }
 
     #[test]

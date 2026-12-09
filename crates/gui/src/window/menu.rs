@@ -28,6 +28,9 @@ const WIDTH: f32 = 240.0;
 /// up whether or not they have one.
 const MARK_WIDTH: f32 = 18.0;
 
+/// Half of [`SPACING`], the gap between bar controls and the bars' padding from their edges.
+const HALF_SPACING: f32 = SPACING / 2.0;
+
 /// Which menu of a Content Panel is open. A Sessions List opens only the list of Panel Types.
 ///
 /// ```text
@@ -185,7 +188,7 @@ pub fn session_bar<'a>(
         Message::Menu(MenuEvent::Connections),
     );
     let connection = row![text("Connection:"), connection]
-        .spacing(SPACING / 2.0)
+        .spacing(HALF_SPACING)
         .align_y(Vertical::Center);
     let interrupt =
         button("Interrupt").on_press_maybe(actions.interruptible.then_some(Message::Interrupt));
@@ -199,7 +202,7 @@ pub fn session_bar<'a>(
         scratch,
         copy_layout_button(),
     ]
-    .spacing(SPACING / 2.0)
+    .spacing(HALF_SPACING)
     .align_y(Vertical::Center);
     let rebuild_worktree = button("Rebuild worktree").on_press_maybe(
         actions
@@ -210,9 +213,9 @@ pub fn session_bar<'a>(
     let rebuild_main = button("Rebuild main")
         .on_press_maybe(actions.rebuild.main().then_some(Message::RebuildMain));
     let rebuilds = row![rebuild_worktree, rebuild_main]
-        .spacing(SPACING / 2.0)
+        .spacing(HALF_SPACING)
         .align_y(Vertical::Center);
-    bar_column(column![top, rebuilds].spacing(SPACING / 2.0))
+    bar_column(column![top, rebuilds].spacing(HALF_SPACING))
 }
 
 /// Draws the bar across the top of a Sessions List, with `menu` open in it: the Panel Type
@@ -250,11 +253,11 @@ pub fn build_info_bar(menu: &Menu) -> Element<'static, Message> {
 
 /// Draws `items` as a bar across the top of a Content Panel.
 fn bar(items: Row<'_, Message>) -> Element<'_, Message> {
-    let items = items.spacing(SPACING / 2.0).align_y(Vertical::Center);
+    let items = items.spacing(HALF_SPACING).align_y(Vertical::Center);
     container(items)
         .style(theme::panel)
         .width(Fill)
-        .padding([SPACING / 2.0, SPACING])
+        .padding([HALF_SPACING, SPACING])
         .clip(true)
         .into()
 }
@@ -264,7 +267,7 @@ fn bar_column(items: Column<'_, Message>) -> Element<'_, Message> {
     container(items)
         .style(theme::panel)
         .width(Fill)
-        .padding([SPACING / 2.0, SPACING])
+        .padding([HALF_SPACING, SPACING])
         .clip(true)
         .into()
 }
@@ -295,7 +298,7 @@ fn opener(label: &str, open: bool, message: Message) -> Element<'_, Message> {
         text(label).wrapping(Wrapping::None),
         Text::from(Icon::ChevronDown)
     ]
-    .spacing(SPACING / 2.0)
+    .spacing(HALF_SPACING)
     .align_y(Vertical::Center);
     let style = if open { button::primary } else { theme::quiet };
     button(label).style(style).on_press(message).into()
@@ -418,7 +421,7 @@ fn item(label: &str, message: Option<Message>) -> Element<'_, Message> {
 fn panel(items: Column<'_, Message>) -> Element<'_, Message> {
     container(items)
         .style(theme::menu)
-        .padding(SPACING / 2.0)
+        .padding(HALF_SPACING)
         .width(WIDTH)
         .into()
 }
@@ -426,6 +429,11 @@ fn panel(items: Column<'_, Message>) -> Element<'_, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn half_spacing_is_half_of_spacing() {
+        assert_eq!(HALF_SPACING, SPACING / 2.0);
+    }
 
     /// Returns what is open after `events`, from closed, renaming from "named".
     fn after(events: impl IntoIterator<Item = MenuEvent>) -> Menu {

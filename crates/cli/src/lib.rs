@@ -6,7 +6,8 @@ mod describe;
 mod headless;
 mod tui;
 
-use std::path::Path;
+use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::Result;
@@ -64,7 +65,16 @@ impl Args {
 /// Runs the mode the arguments ask for.
 async fn run(args: Args) -> Result<ExitCode> {
     if args.rebuild {
-        return rebuild().await;
+        let plan = RebuildPlan {
+            source: running_harness::main_source_to_build(),
+            relaunch_args: args_without(std::env::args().skip(1), "--rebuild"),
+        };
+        return rebuild_with(
+            plan,
+            |source| running_harness::build_harness(HARNESS, source),
+            running_harness::relaunch_into,
+        )
+        .await;
     }
     match args.prompt.as_deref() {
         Some(prompt) => headless::run(&args, prompt).await,
@@ -72,25 +82,32 @@ async fn run(args: Args) -> Result<ExitCode> {
     }
 }
 
-/// Builds the Harness Source from its main checkout and replaces this process with the new
-/// binary, started with this run's arguments without `--rebuild`, so the rebuilt harness opens
-/// fresh.
-async fn rebuild() -> Result<ExitCode> {
-    let source = running_harness::main_source_to_build();
-    let binary = running_harness::build_harness(HARNESS, source)
-        .await
-        .map_err(anyhow::Error::msg)?;
-    let failure = running_harness::relaunch_into(&binary, &relaunch_args());
+/// What a Rebuild from the command line builds and how it relaunches.
+struct RebuildPlan {
+    /// The main checkout to build.
+    source: PathBuf,
+    /// The arguments for the relaunched binary, without the `--rebuild` that asked for it.
+    relaunch_args: Vec<String>,
+}
+
+/// Builds `plan.source` with `build`, then replaces this process with the built binary, started
+/// with `plan.relaunch_args`, as `relaunch` does. Returns why the relaunch could not happen,
+/// which is the only way this returns.
+async fn rebuild_with<F, Fut>(
+    plan: RebuildPlan,
+    build: F,
+    relaunch: impl FnOnce(&Path, &[String]) -> std::io::Error,
+) -> Result<ExitCode>
+where
+    F: FnOnce(PathBuf) -> Fut,
+    Fut: Future<Output = Result<PathBuf, String>>,
+{
+    let binary = build(plan.source).await.map_err(anyhow::Error::msg)?;
+    let failure = relaunch(&binary, &plan.relaunch_args);
     Err(anyhow::Error::msg(format!(
         "could not relaunch into {}: {failure}",
         binary.display()
     )))
-}
-
-/// Returns this process's arguments without the `--rebuild` that asked for the Rebuild, so the
-/// rebuilt binary does not rebuild again.
-fn relaunch_args() -> Vec<String> {
-    args_without(std::env::args().skip(1), "--rebuild")
 }
 
 /// Returns the arguments in `args` without any equal to `flag`.
@@ -157,6 +174,47 @@ mod tests {
             "--rebuild",
         );
         assert_eq!(args, ["--resume", "5"]);
+    }
+
+    #[tokio::test]
+    async fn rebuilding_relaunches_into_the_built_binary() {
+        let plan = RebuildPlan {
+            source: PathBuf::from("/src"),
+            relaunch_args: vec!["--resume".to_owned()],
+        };
+        let outcome = rebuild_with(
+            plan,
+            |_source| async { Ok(PathBuf::from("/built/sstack")) },
+            |binary, relaunch| {
+                assert_eq!(binary, Path::new("/built/sstack"));
+                assert_eq!(relaunch, ["--resume"]);
+                std::io::Error::new(std::io::ErrorKind::NotFound, "exec failed")
+            },
+        )
+        .await;
+
+        let failure = outcome.unwrap_err().to_string();
+        assert!(
+            failure.contains("could not relaunch into /built/sstack"),
+            "{failure}"
+        );
+        assert!(failure.contains("exec failed"), "{failure}");
+    }
+
+    #[tokio::test]
+    async fn rebuilding_stops_if_the_build_fails() {
+        let plan = RebuildPlan {
+            source: PathBuf::from("/src"),
+            relaunch_args: Vec::new(),
+        };
+        let outcome = rebuild_with(
+            plan,
+            |_source| async { Err("build broke".to_owned()) },
+            |_, _| panic!("relaunch should not run"),
+        )
+        .await;
+
+        assert_eq!(outcome.unwrap_err().to_string(), "build broke");
     }
 
     #[test]
