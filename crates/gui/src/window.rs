@@ -76,6 +76,10 @@ const SPACING: f32 = 10.0;
 /// content clear of the panel's rounded corners.
 const PANEL_PADDING: f32 = SPACING;
 
+/// How far the children of a nested Split Panel sit inside its bounds, in logical pixels. Half
+/// the gap keeps the hierarchy readable without pushing the Panels far out of place.
+const SPLIT_INSET: f32 = SPACING / 2.0;
+
 /// How far outside the focused Panel the outer edge of its outline is, in logical pixels. It
 /// matches [`OUTLINE_WIDTH`], so the outline's inner edge sits on the Panel's edge.
 const OUTSET: f32 = OUTLINE_WIDTH;
@@ -2060,12 +2064,13 @@ fn progress(phase: &Phase) -> Option<&'static str> {
     }
 }
 
-/// Returns the room the window's Layout fills when it has `area`, with the gaps and tab bars it
-/// draws.
+/// Returns the room the window's Layout fills when it has `area`, with the gaps, inner Split
+/// Panel padding, and tab bars it draws.
 fn room(area: Rect) -> Room {
     Room {
         area,
         gap: SPACING,
+        inset: SPLIT_INSET,
         tab_bar: tab_bar::HEIGHT,
     }
 }

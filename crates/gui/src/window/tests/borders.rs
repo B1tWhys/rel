@@ -20,7 +20,7 @@ pub(super) fn on_border(window: &Window, across: f32) -> iced::Point {
         panic!("two Content Panels should be placed");
     };
     let middle = |end: f32| end + SPACING / 2.0 + SPACING;
-    if second.origin.x > 0.0 {
+    if second.origin.x > first.origin.x {
         iced::Point::new(middle(first.max_x()), across)
     } else {
         iced::Point::new(across, middle(first.max_y()))

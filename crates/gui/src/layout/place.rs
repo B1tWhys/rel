@@ -6,11 +6,6 @@ use euclid::rect;
 
 use super::{Axis, Kind, Layout, Panel, PanelId};
 
-/// How much of the base gap each step apart in the tree adds, as a fraction of it. Two Content
-/// Panels with the same parent are two steps apart, and the gap between them is the base gap.
-/// Keeping the fraction small means deeper nesting reads without throwing the layout out.
-const GAP_PER_STEP: f32 = 0.2;
-
 /// A rectangle of the window, in logical pixels from its top left corner.
 pub type Rect = euclid::default::Rect<f32>;
 
@@ -29,11 +24,13 @@ pub struct Placed {
 pub struct Room {
     /// The area the Layout fills.
     pub area: Rect,
-    /// The base room left empty between two neighbouring Panels of a Split Panel, in logical
-    /// pixels: the gap between two Content Panels that share the Split Panel as their parent.
-    /// Content Panels further apart in the tree get a little more room. The same base gap sits
-    /// between a Tab Panel's tab bar and the child on show below it.
+    /// The room left empty between two neighbouring Panels of a Split Panel, and between a Tab
+    /// Panel's tab bar and the child on show below it, in logical pixels.
     pub gap: f32,
+    /// How far the children of a Split Panel other than the outermost one sit inside its bounds
+    /// on every edge, in logical pixels. It separates the children of a nested Split Panel from
+    /// the Panels around it.
+    pub inset: f32,
     /// How tall the tab bar across the top of a Tab Panel is, in logical pixels.
     pub tab_bar: f32,
 }
@@ -99,60 +96,38 @@ impl<C> Placer<'_, C> {
         }
     }
 
-    /// Places the children of the Split Panel `panel` one after another across `area`, each with
-    /// its share of the room that the gaps between them leave. A gap grows a little with how deep
-    /// the tree runs on either side of it.
+    /// Places the children of the Split Panel `panel` one after another across the room inside its
+    /// bounds, each with its share of what the gaps between them leave. The outermost Split Panel
+    /// takes no inner padding, so its children reach the edges the window already pads.
     fn share(&mut self, panel: &Panel<C>, area: Rect) {
+        let inside = if self.layout.is_outermost(panel.id()) {
+            area
+        } else {
+            self.inside(area)
+        };
         let axis = panel.kind().map_or(Axis::Horizontal, Kind::axis);
-        let side = Span::of(area, axis);
+        let side = Span::of(inside, axis);
         let children = panel.children();
-        let gaps: Vec<f32> = children
-            .windows(2)
-            .map(|pair| self.gap_between(&pair[0], &pair[1]))
-            .collect();
-        let gaps_total: f32 = gaps.iter().sum();
+        let gaps: f32 = children.iter().skip(1).map(|_| self.room.gap).sum();
         let shares: f32 = children.iter().map(Panel::share).sum();
         let mut start = side.start;
-        for (index, child) in children.iter().enumerate() {
-            let length = (side.length - gaps_total).max(0.0) * child.share() / shares;
-            self.put(child, Span { start, length }.across(area, axis));
-            start += length + gaps.get(index).copied().unwrap_or(0.0);
+        for child in children {
+            let length = (side.length - gaps).max(0.0) * child.share() / shares;
+            self.put(child, Span { start, length }.across(inside, axis));
+            start += length + self.room.gap;
         }
     }
 
-    /// Returns the gap between `before` and `after`, the two neighbouring children of a Split
-    /// Panel, grown by how many steps apart in the tree their Content Panels on show can be. The
-    /// base gap is for two Content Panels that share the Split Panel as their parent.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a Layout has far fewer steps than an f32 counts exactly"
-    )]
-    fn gap_between(&self, before: &Panel<C>, after: &Panel<C>) -> f32 {
-        let steps = 2 + self.deepest_content_depth(before) + self.deepest_content_depth(after);
-        self.room.gap * (1.0 + steps.saturating_sub(2) as f32 * GAP_PER_STEP)
-    }
-
-    /// Returns how many edges lie between `panel` and the Content Panel on show deepest inside
-    /// it, which is `panel` itself if it is a Content Panel, so the answer is 0. Only the shown
-    /// child of a Tab Panel counts.
-    fn deepest_content_depth(&self, panel: &Panel<C>) -> usize {
-        let children: &[Panel<C>] = match panel.kind() {
-            None => return 0,
-            Some(Kind::Split(_)) => panel.children(),
-            Some(Kind::Tabs) => {
-                let shown = self
-                    .layout
-                    .shown_child(panel.id())
-                    .and_then(|shown| panel.children().get(shown));
-                let Some(shown) = shown else { return 0 };
-                return 1 + self.deepest_content_depth(shown);
-            }
-        };
-        children
-            .iter()
-            .map(|child| 1 + self.deepest_content_depth(child))
-            .max()
-            .unwrap_or(0)
+    /// Returns the room inside the Split Panel's `area` bounds where its children go, inset from
+    /// every edge by [`Room::inset`].
+    fn inside(&self, area: Rect) -> Rect {
+        let inset = self.room.inset;
+        rect(
+            area.origin.x + inset,
+            area.origin.y + inset,
+            (area.size.width - 2.0 * inset).max(0.0),
+            (area.size.height - 2.0 * inset).max(0.0),
+        )
     }
 
     /// Places the tab bar of the Tab Panel `panel` across the top of `area`, and the child on

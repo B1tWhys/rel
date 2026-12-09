@@ -12,7 +12,7 @@ use super::{Layout, Placed, Rect, Room, Saved};
 
 /// The shape of a report, which changes when a report's fields change. A reader treats a report
 /// of any other version as unreadable.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// A rectangle as a report keeps it, since [`Rect`] has no saved form of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -44,11 +44,12 @@ impl ReportRect {
 struct ReportRoom {
     /// The area the Layout filled, in logical pixels.
     area: ReportRect,
-    /// The base room left empty between two neighbouring Panels of a Split Panel, in logical
-    /// pixels: the gap between two Content Panels that share the Split Panel as their parent.
-    /// Content Panels further apart in the tree get a little more room. The same base gap sits
-    /// between a Tab Panel's tab bar and the child on show below it.
+    /// The room left empty between two neighbouring Panels of a Split Panel, and between a Tab
+    /// Panel's tab bar and the child on show below it, in logical pixels.
     gap: f32,
+    /// How far the children of a Split Panel other than the outermost one sit inside its bounds
+    /// on every edge, in logical pixels.
+    inset: f32,
     /// How tall the tab bar across the top of a Tab Panel is, in logical pixels.
     tab_bar: f32,
 }
@@ -59,6 +60,7 @@ impl ReportRoom {
         Self {
             area: ReportRect::of(room.area),
             gap: room.gap,
+            inset: room.inset,
             tab_bar: room.tab_bar,
         }
     }

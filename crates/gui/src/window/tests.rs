@@ -1563,10 +1563,11 @@ async fn the_layout_report_describes_the_layout_and_where_it_was_placed() {
     let report = window.layout_report(area);
     let json = serde_json::to_value(report).unwrap();
 
-    assert_eq!(json["version"], json!(1));
+    assert_eq!(json["version"], json!(2));
     assert_eq!(json["room"]["area"]["width"], json!(800.0));
     assert_eq!(json["room"]["area"]["height"], json!(600.0));
     assert_eq!(json["room"]["gap"], json!(SPACING));
+    assert_eq!(json["room"]["inset"], json!(SPACING / 2.0));
     assert_eq!(json["placed"].as_array().unwrap().len(), 2);
 }
 

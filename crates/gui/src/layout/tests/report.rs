@@ -10,9 +10,10 @@ fn a_report_holds_the_layout_the_room_and_the_placements() {
     let report = layout.report(room(320.0), |letter| *letter);
     let json = serde_json::to_value(report).unwrap();
 
-    assert_eq!(json["version"], json!(1));
+    assert_eq!(json["version"], json!(2));
     assert_eq!(json["room"]["area"]["width"], json!(320.0));
     assert_eq!(json["room"]["gap"], json!(10.0));
+    assert_eq!(json["room"]["inset"], json!(5.0));
     assert_eq!(json["room"]["tab_bar"], json!(TAB_BAR));
 
     let placed = placed(&layout, 320.0);

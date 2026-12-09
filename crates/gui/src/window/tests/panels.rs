@@ -404,6 +404,16 @@ fn area() -> Rect {
     euclid::rect(0.0, 0.0, 1000.0, 700.0)
 }
 
+/// Returns whether `actual` and `expected` are the same rectangle to within a hair, which the
+/// arithmetic of inflating the union of two Content Panels needs.
+fn close_rect(actual: Rect, expected: Rect) -> bool {
+    let close = |actual: f32, expected: f32| (actual - expected).abs() < 0.001;
+    close(actual.origin.x, expected.origin.x)
+        && close(actual.origin.y, expected.origin.y)
+        && close(actual.size.width, expected.size.width)
+        && close(actual.size.height, expected.size.height)
+}
+
 #[tokio::test]
 async fn the_outline_goes_around_the_focused_content_panel() {
     let (_dir, mut window) = two_sessions();
@@ -442,11 +452,16 @@ async fn the_outline_goes_around_a_focused_split_panel_as_a_whole() {
     window.layout.focus_parent();
 
     let both = above.rect.union(&below.rect);
-    assert_eq!(window.outline(area()), Some(both.inflate(OUTSET, OUTSET)));
+    let inset = SPACING / 2.0;
+    let expected = both.inflate(OUTSET + inset, OUTSET + inset);
+    assert!(
+        close_rect(window.outline(area()).unwrap(), expected),
+        "{:?} should be close to {expected:?}",
+        window.outline(area())
+    );
     window.layout.focus_parent();
-    assert_eq!(
-        window.outline(area()),
-        Some(both.inflate(OUTSET, OUTSET)),
+    assert!(
+        close_rect(window.outline(area()).unwrap(), expected),
         "the outermost Panel never takes focus"
     );
     close_every_panel(&mut window);
