@@ -1,6 +1,6 @@
 # Plan: group core's modules and move the tools into their own crate
 
-Core has 24 top-level modules, seven of them named `session_*`, and the tools live inside core even though they are adapters. This plan groups core by domain concept, gives the interfaces and the tools one-way dependencies on core, and moves the tools into a `sstack-tools` crate. The GUI's own layout is left for a later pass, and the CLI already nests its modules.
+Core has 24 top-level modules, seven of them named `session_*`, and the tools live inside core even though they are adapters. This plan groups core by domain concept, gives the interfaces and the tools one-way dependencies on core, and moves the tools into a `rel-tools` crate. The GUI's own layout is left for a later pass, and the CLI already nests its modules.
 
 Read `GLOSSARY.md` and `AGENTS.md` before starting a step.
 
@@ -23,9 +23,9 @@ The order is a default. If a step turns out to fit better elsewhere, change the 
 
 ### Crates
 
-- `sstack` (core) is the inside of the design. It depends on no other crate in the workspace.
-- `sstack-tools` is new and depends on core. Each tool is a module of its own. A tool module may use `super`, but never another tool module. What the tools share lives in its `lib.rs`: `parse_input`, the test support, and path resolution with the git-ignore check, which today is `tools::project::Project`.
-- `cli` and `gui` depend on core and on `sstack-tools`. Each passes the tool factory from `sstack-tools` into core's Session setup.
+- `rel` (core) is the inside of the design. It depends on no other crate in the workspace.
+- `rel-tools` is new and depends on core. Each tool is a module of its own. A tool module may use `super`, but never another tool module. What the tools share lives in its `lib.rs`: `parse_input`, the test support, and path resolution with the git-ignore check, which today is `tools::project::Project`.
+- `cli` and `gui` depend on core and on `rel-tools`. Each passes the tool factory from `rel-tools` into core's Session setup.
 
 ### Core's layout
 
@@ -66,16 +66,16 @@ Some placements need a small change to keep that direction:
 ### The tool boundary
 
 - Tools are adapters, as the interfaces are, but for the agent instead of the person. They depend inward on core.
-- Core never depends on `sstack-tools`. Session setup takes a factory, something like `Arc<dyn Fn(&ToolContext) -> Vec<Box<dyn Tool>>>`, and calls it once for each Session it sets up, because each Session's tools differ. `land` is only in a worktree Session, `ask` only when someone can answer, `skill` only when Skills were found, and every tool's paths depend on that Session's Workspace.
+- Core never depends on `rel-tools`. Session setup takes a factory, something like `Arc<dyn Fn(&ToolContext) -> Vec<Box<dyn Tool>>>`, and calls it once for each Session it sets up, because each Session's tools differ. `land` is only in a worktree Session, `ask` only when someone can answer, `skill` only when Skills were found, and every tool's paths depend on that Session's Workspace.
 - `ToolContext` carries what core knows about the Session: the Workspace root, the readable Skill directories, the Sandbox, the Approver, the Asker, the Skills, the worktree, the secret env, and a shared handle to the session info.
 - `ToolBox::served_by` reaches into the `session_info` tool today. That reverses: core updates the shared session info handle in `ToolContext`, and the tool reads it.
 - The Protected Path rule is written once, in `workspace/protected`. Both the Sandbox's masks and the tools' path resolution call it. Today `tools/project.rs` (`is_protected`) and `sandbox/mod.rs` (`masks`) each have their own copy.
 - `main_checkout` in setup canonicalizes the directory itself and stops using `Project`.
-- Core's tests use small fake tools from core's own test support. A dev-dependency on `sstack-tools` would give core's tests a second copy of core's types. Real tools are tested in `sstack-tools` and in the end-to-end tests.
+- Core's tests use small fake tools from core's own test support. A dev-dependency on `rel-tools` would give core's tests a second copy of core's types. Real tools are tested in `rel-tools` and in the end-to-end tests.
 
 ### Docs
 
-- ADR 0016 covers the crate architecture and dependency rules: core is the inside, the interfaces and `sstack-tools` are adapters, `protocol` and `tools.rs` are the leaves, and core is layered as above. It explains that ADR 0009's rejected "third crate for shared code" was a different case, because `sstack-tools` is an adapter, not shared code. It ends with a pointer to each narrower ADR and a line saying when to read it.
+- ADR 0016 covers the crate architecture and dependency rules: core is the inside, the interfaces and `rel-tools` are adapters, `protocol` and `tools.rs` are the leaves, and core is layered as above. It explains that ADR 0009's rejected "third crate for shared code" was a different case, because `rel-tools` is an adapter, not shared code. It ends with a pointer to each narrower ADR and a line saying when to read it.
 - ADR 0017 covers the tools as adapters: the port, `ToolContext` and the factory, tool modules using only `super`, the single Protected Path rule, and core's fake tools.
 - ADR 0018 covers the interface boundary: `protocol`, and the replay type kept apart from the log's `Entry`.
 - `AGENTS.md` gets one line: read ADR 0016 before adding a crate or top-level module, or before moving code across one. It does not point at 0017 or 0018 directly.
@@ -108,7 +108,7 @@ Note: done in two commits, the replay type first so that `protocol` could be a l
 
 Add `workspace/protected` and make the Sandbox and `Project` call it.
 
-Note: done. The rule takes a path relative to the directory that holds it, because a worktree Session's root is itself inside `.sstack`, and checking absolute paths would hide everything in it. The tools now also treat `.sstack` as protected anywhere in the Workspace, as the Sandbox did. Before, git-ignore hid it from them. `globset` is a new direct dependency, already in the lockfile through `ignore`.
+Note: done. The rule takes a path relative to the directory that holds it, because a worktree Session's root is itself inside `.rel`, and checking absolute paths would hide everything in it. The tools now also treat `.rel` as protected anywhere in the Workspace, as the Sandbox did. Before, git-ignore hid it from them. `globset` is a new direct dependency, already in the lockfile through `ignore`.
 
 ### [x] 5. Invert the tool port
 
@@ -116,11 +116,11 @@ Make `tools.rs` the port, add `ToolContext` and the factory parameter to setup, 
 
 Note: done, except the fake tools, which move to step 6. Core's agent tests rely on what `read`, `write` and `bash` really do, so they keep using the real tools while those are still in core. The adapters live in `standard_tools.rs` beside `standard_tools/`, which becomes the new crate's `lib.rs` and modules. `standard_tools::standard` is the factory, and each interface passes `.tools(&standard)` to `prepare`. `ToolContext` has a `bon` builder. `SessionInfo` and `SharedSessionInfo` are in the port, so `ToolBox::served_by` updates the shared handle without naming the tool, and the `session_info` tool is now always offered. Core's tests outside `standard_tools` use `standard_tools::test_support` (`toolbox`, `git_project`, `git`, `AllowAll`, `DeferAll`), including the worktree tests' `git`. Step 6 must replace each of those in core.
 
-### [x] 6. Move the tools into `sstack-tools`
+### [x] 6. Move the tools into `rel-tools`
 
 Create `crates/tools`, move each tool into its own module there along with the shared helpers, and make `cli` and `gui` pass the factory.
 
-Note: done. Core has a `test-support` feature, which `sstack-tools` turns on for its own tests. It exposes `tools::test_support` (`AllowAll`, `DeferAll` and `fake_tools`, which are fake `read`, `write` and `bash` tools), `workspace::test_support` (`git`, `repository`) and `MockContainerRuntime`. Core's own tests use the fakes. `REPOSITORY_ENV` is public, because `land` and path resolution need it at run time.
+Note: done. Core has a `test-support` feature, which `rel-tools` turns on for its own tests. It exposes `tools::test_support` (`AllowAll`, `DeferAll` and `fake_tools`, which are fake `read`, `write` and `bash` tools), `workspace::test_support` (`git`, `repository`) and `MockContainerRuntime`. Core's own tests use the fakes. `REPOSITORY_ENV` is public, because `land` and path resolution need it at run time.
 
 ### [x] 7. Write the ADRs and the `AGENTS.md` line
 

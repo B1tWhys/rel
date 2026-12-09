@@ -8,7 +8,7 @@ The Sandbox cannot see Protected Paths, `.git` included, so git fails inside it 
 
 ## Consequences
 
-sstack drives the container through the runtime's CLI. It tries `podman`, `finch`, `nerdctl` and `docker` in that order, which all take Docker's arguments. A runtime that does not, such as Apple's `container`, needs an implementation of its own. With no runtime available, or an image that fails to build, every command falls back to asking the person, and the question says why.
+rel drives the container through the runtime's CLI. It tries `podman`, `finch`, `nerdctl` and `docker` in that order, which all take Docker's arguments. A runtime that does not, such as Apple's `container`, needs an implementation of its own. With no runtime available, or an image that fails to build, every command falls back to asking the person, and the question says why.
 
 A headless run has no Sandbox and still denies every shell command, so that it never depends on a container runtime.
 

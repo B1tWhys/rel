@@ -6,8 +6,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
-use sstack::commands::{Scope, Skill};
-use sstack::session::SessionSummary;
+use rel::commands::{Scope, Skill};
+use rel::session::SessionSummary;
 
 use super::layout_keys::shape;
 use super::*;
@@ -83,7 +83,7 @@ async fn launching_without_resume_shows_an_empty_session_view_and_starts_no_sess
     assert_eq!(shape(&window), "h[list new*]");
     assert!(window.views.is_empty());
     assert_eq!(done.borrow().started, []);
-    assert_eq!(window.title(), "sstack");
+    assert_eq!(window.title(), "rel");
     let mut ui = simulator(window.view());
     let says = "A first prompt starts a Session in a worktree of its own.";
     assert!(ui.find(says).is_ok());
@@ -418,7 +418,7 @@ async fn no_session_is_highlighted_while_an_empty_session_view_had_focus_last() 
 
     let _ = window.update(Message::NewSession);
     assert_eq!(window.listing().on_screen, None);
-    assert_eq!(window.title(), "sstack");
+    assert_eq!(window.title(), "rel");
 
     let _ = window.update(Message::Layout(LayoutKey::Focus(Direction::Left)));
     assert_eq!(window.listing().on_screen, Some(0));
@@ -437,10 +437,7 @@ async fn a_first_prompt_while_quitting_is_refused_in_the_empty_session_view() {
 
     let _ = send(&mut window, "hello");
 
-    assert_eq!(
-        told(&window),
-        ["sstack is quitting, so nothing new can start"]
-    );
+    assert_eq!(told(&window), ["rel is quitting, so nothing new can start"]);
     assert_eq!(unstarted_ref(&window).prompt.draft().text, "hello");
     assert_eq!(window.views.len(), 1);
 }

@@ -3,8 +3,8 @@
 //! `session`.
 
 use iced::widget::Id;
-use sstack::open_session::Place;
-use sstack::protocol::CodeLine;
+use rel::open_session::Place;
+use rel::protocol::CodeLine;
 
 use super::input::Input;
 use super::list_cursor::Cursor;
@@ -41,7 +41,7 @@ pub enum PanelType {
     /// the lines of one file of the Workspace of the Session on screen. It goes away once a
     /// real panel shows code.
     CodingDemo,
-    /// The Build Info panel, which shows the build of sstack that is running.
+    /// The Build Info panel, which shows the build of rel that is running.
     BuildInfo,
     /// The Menu Bar, which holds the top-level menus the window would otherwise put in the OS
     /// menu bar.

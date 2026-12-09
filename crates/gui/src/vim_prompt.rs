@@ -10,9 +10,9 @@ use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::text::{Alignment, LineHeight, Shaping, Span, Wrapping};
 use iced::widget::{column, container, pin, rich_text, row, sensor, space, span, stack, text};
 use iced::{Element, Fill, Font, Pixels, Point, Size, Subscription, Theme, alignment};
-use sstack::commands::Suggestion;
-use sstack::vim::layout::{Wrapped, wrap_to};
-use sstack::vim::{Draft, Vim, VimEvent, VimMode, VimState};
+use rel::commands::Suggestion;
+use rel::vim::layout::{Wrapped, wrap_to};
+use rel::vim::{Draft, Vim, VimEvent, VimMode, VimState};
 
 use crate::inbox::Inbox;
 use crate::suggestions::{Choice, SuggestionList};
@@ -592,7 +592,7 @@ fn character_name(character: &str, modifiers: Modifiers) -> String {
 mod tests {
     use iced::keyboard::key::{NativeCode, Physical};
     use iced::keyboard::{Location, Modifiers};
-    use sstack::vim::VimCmdline;
+    use rel::vim::VimCmdline;
 
     use super::*;
 
@@ -724,10 +724,10 @@ mod tests {
     }
 
     /// Returns whether `prompt`, drawn, shows `text`. Saves a picture of it in the directory
-    /// `SSTACK_GUI_PICTURES` names, if that is set, for a person to look at.
+    /// `REL_GUI_PICTURES` names, if that is set, for a person to look at.
     fn draws(prompt: &VimPrompt, text: &str) -> bool {
         let mut ui = iced_test::simulator(prompt.view());
-        if let Some(directory) = std::env::var_os("SSTACK_GUI_PICTURES") {
+        if let Some(directory) = std::env::var_os("REL_GUI_PICTURES") {
             let snapshot = ui.snapshot(&theme::theme()).unwrap();
             let name = format!("{text}-{}", prompt.state.text).replace(['\n', ' ', ':'], "_");
             let path = std::path::Path::new(&directory).join(name);

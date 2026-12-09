@@ -7,18 +7,18 @@ use std::time::SystemTime;
 
 use iced::Subscription;
 use iced::widget::text_editor;
-use sstack::agent::AgentHandle;
-use sstack::commands::{self, Suggestion};
-use sstack::connection::Connections;
-use sstack::open_session::SessionController;
-use sstack::open_session::SessionState;
-use sstack::protocol::{
+use rel::agent::AgentHandle;
+use rel::commands::{self, Suggestion};
+use rel::connection::Connections;
+use rel::open_session::SessionController;
+use rel::open_session::SessionState;
+use rel::protocol::{
     Answer, ApprovalRequest, HostAnswer, HostApprovalRequest, QuestionRequest, Replayed, Response,
     SessionReport, TurnEnd, Verdict,
 };
-use sstack::running_harness::Waits;
-use sstack::session::{self, SessionSummary};
-use sstack::vim::VimEvent;
+use rel::running_harness::Waits;
+use rel::session::{self, SessionSummary};
+use rel::vim::VimEvent;
 
 use super::input::{Input, lost_words};
 use super::sessions_list::{Activity, Row};

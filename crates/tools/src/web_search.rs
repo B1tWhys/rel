@@ -6,8 +6,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::parse_input;
-use sstack::connection::ToolSpec;
-use sstack::tools::{Secrets, Tool, ToolError};
+use rel::connection::ToolSpec;
+use rel::tools::{Secrets, Tool, ToolError};
 
 /// The tool that searches the web through a Search Service, returning results without the pages
 /// themselves, so that reading a page is left to `web_fetch` and its host approval.

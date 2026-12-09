@@ -11,9 +11,9 @@ use serde_json::{Value, json};
 
 use super::parse_input;
 use super::project::Project;
-use sstack::connection::ToolSpec;
-use sstack::tools::{Tool, ToolError};
-use sstack::workspace::is_protected;
+use rel::connection::ToolSpec;
+use rel::tools::{Tool, ToolError};
+use rel::workspace::is_protected;
 
 /// The most results returned from one search.
 const MAX_RESULTS: usize = 500;
@@ -144,7 +144,7 @@ mod tests {
         project::Project,
         test_support::{git, git_project},
     };
-    use sstack::workspace::{self, test_support::repository};
+    use rel::workspace::{self, test_support::repository};
 
     fn populated() -> (tempfile::TempDir, Search) {
         let (dir, project) = git_project();

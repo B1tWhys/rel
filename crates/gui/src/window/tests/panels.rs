@@ -201,7 +201,7 @@ async fn closing_a_session_view_leaves_its_session_running_and_listed() {
     close_view(&mut window, "1");
     assert!(window.on_screen().is_none());
     assert!(window.views[0].state().in_turn());
-    assert_eq!(window.title(), "sstack");
+    assert_eq!(window.title(), "rel");
     let _ = until_turn_ends_on(&mut window, &mut reports).await;
 
     assert_eq!(window.views.len(), 1);

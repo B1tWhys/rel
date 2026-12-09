@@ -50,13 +50,7 @@ mod tests {
 
     #[test]
     fn git_the_data_directory_and_env_files_are_protected_wherever_they_are() {
-        for path in [
-            ".git",
-            "sub/.git/config",
-            ".sstack/x",
-            ".env",
-            "a/.env.local",
-        ] {
+        for path in [".git", "sub/.git/config", ".rel/x", ".env", "a/.env.local"] {
             assert!(is_protected(Path::new(path)), "{path}");
         }
     }

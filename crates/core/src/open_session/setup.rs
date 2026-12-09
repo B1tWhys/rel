@@ -33,7 +33,7 @@ pub const LATEST: &str = "latest";
 
 /// The name of the directory that keeps the harness's files apart from others in the user's
 /// shared directories.
-const DIRECTORY_NAME: &str = "sstack";
+const DIRECTORY_NAME: &str = "rel";
 
 /// A reason a Session could not be readied.
 #[derive(Debug, thiserror::Error)]
@@ -1041,6 +1041,6 @@ mod tests {
     fn the_app_directory_needs_a_base() {
         assert!(app_dir(None).is_err());
         let found = app_dir(Some(PathBuf::from("/base"))).unwrap();
-        assert_eq!(found, Path::new("/base/sstack"));
+        assert_eq!(found, Path::new("/base/rel"));
     }
 }

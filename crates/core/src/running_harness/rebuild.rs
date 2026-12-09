@@ -14,10 +14,10 @@ const MAX_ERROR_LINES: usize = 20;
 /// interface passes its own, so that a Rebuild relaunches the interface the person is using.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Binary {
-    /// The cargo package the binary belongs to, such as `sstack-cli`.
+    /// The cargo package the binary belongs to, such as `rel-cli`.
     pub package: &'static str,
     /// The name of the binary, which is also its file name in cargo's output directory, such as
-    /// `sstack`.
+    /// `rel`.
     pub name: &'static str,
 }
 
@@ -197,19 +197,16 @@ mod tests {
 
     #[test]
     fn the_build_targets_the_harness_binary() {
-        let command = build_command(Path::new("/src"), "sstack-cli", "dev");
+        let command = build_command(Path::new("/src"), "rel-cli", "dev");
         let args: Vec<_> = command.get_args().collect();
-        assert_eq!(
-            args,
-            ["build", "--package", "sstack-cli", "--profile", "dev"]
-        );
+        assert_eq!(args, ["build", "--package", "rel-cli", "--profile", "dev"]);
         assert_eq!(command.get_current_dir(), Some(Path::new("/src")));
     }
 
     #[test]
     fn the_binary_is_found_under_the_profile_directory() {
-        let path = binary_path(Path::new("/src"), "debug", "sstack");
-        assert_eq!(path, Path::new("/src/target/debug/sstack"));
+        let path = binary_path(Path::new("/src"), "debug", "rel");
+        assert_eq!(path, Path::new("/src/target/debug/rel"));
     }
 
     #[tokio::test]
@@ -250,8 +247,8 @@ mod tests {
     #[test]
     fn build_information_names_the_binary_and_this_source() {
         let binary = Binary {
-            package: "sstack-gui",
-            name: "sstack-gui",
+            package: "rel-gui",
+            name: "rel-gui",
         };
         let info = build_info(binary);
 
@@ -265,8 +262,8 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let worktree = workspace::worktree_path(home.path(), "7");
         let binary = Binary {
-            package: "sstack",
-            name: "sstack",
+            package: "rel",
+            name: "rel",
         };
         let info = from_source(binary, worktree.clone());
 
@@ -279,8 +276,8 @@ mod tests {
         let source = PathBuf::from("/projects/main");
         let info = from_source(
             Binary {
-                package: "sstack",
-                name: "sstack",
+                package: "rel",
+                name: "rel",
             },
             source.clone(),
         );

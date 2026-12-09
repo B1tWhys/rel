@@ -10,10 +10,10 @@ use tokio::process::Command;
 use tokio::sync::Mutex;
 
 use super::project::Project;
-use sstack::connection::ToolSpec;
-use sstack::protocol::{Answer, Choice, Question, ReportSender, Response, SessionReport, Verdict};
-use sstack::tools::{Approver, Asker, CommandRequest, Tool, ToolError};
-use sstack::workspace::{self, REPOSITORY_ENV};
+use rel::connection::ToolSpec;
+use rel::protocol::{Answer, Choice, Question, ReportSender, Response, SessionReport, Verdict};
+use rel::tools::{Approver, Asker, CommandRequest, Tool, ToolError};
+use rel::workspace::{self, REPOSITORY_ENV};
 
 /// How many times to try before giving up on a main branch that keeps moving.
 const ATTEMPTS: usize = 3;
@@ -234,7 +234,7 @@ fn tail(text: &str) -> String {
         .collect()
 }
 
-/// Returns a git process ready to run in `directory`, unaffected by any hook sstack runs under.
+/// Returns a git process ready to run in `directory`, unaffected by any hook rel runs under.
 fn git_command(directory: &Path) -> Command {
     let mut command = Command::new("git");
     command
@@ -312,8 +312,8 @@ impl Tool for Land {
 mod tests {
     use super::*;
     use crate::test_support::{AllowAll, git as run};
-    use sstack::tools::DenyAll;
-    use sstack::workspace::{self, test_support::repository};
+    use rel::tools::DenyAll;
+    use rel::workspace::{self, test_support::repository};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::{Arc, Mutex};

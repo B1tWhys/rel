@@ -5,7 +5,7 @@ use std::sync::Arc;
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::{column, container, row, text};
 use iced::{Alignment, Element, Fill, Font};
-use sstack::commands::{Suggestion, matching};
+use rel::commands::{Suggestion, matching};
 
 use crate::theme;
 use crate::window::Message;

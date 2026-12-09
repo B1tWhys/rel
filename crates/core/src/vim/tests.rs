@@ -435,9 +435,9 @@ mod real {
     }
 
     #[tokio::test]
-    async fn the_config_can_tell_it_is_running_inside_sstack() {
+    async fn the_config_can_tell_it_is_running_inside_rel() {
         let mut vim = Harness::new().await;
-        let keys = "<Esc>:call setline(1, string(g:sstack))<CR>";
+        let keys = "<Esc>:call setline(1, string(g:rel))<CR>";
         vim.press(keys, |state| state.text == "1").await;
     }
 }

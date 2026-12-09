@@ -16,7 +16,7 @@ const NOTIFICATION: u8 = 2;
 
 /// The marker set before the person's config runs, so that it can skip what does not belong in a
 /// prompt.
-const MARK_AS_SSTACK: &str = "let g:sstack = 1";
+const MARK_AS_REL: &str = "let g:rel = 1";
 
 /// How many bytes to read from nvim at a time.
 const READ_SIZE: usize = 8192;
@@ -117,7 +117,7 @@ impl Connection {
 /// `clean` is set.
 fn embedded(program: &Path, clean: bool) -> Command {
     let mut command = Command::new(program);
-    command.args(["--embed", "--headless", "-n", "--cmd", MARK_AS_SSTACK]);
+    command.args(["--embed", "--headless", "-n", "--cmd", MARK_AS_REL]);
     command.args(clean.then_some("--clean"));
     if clean {
         // Nvim's log file defaults to `stdpath("log")/log`. If that path cannot be written, nvim
@@ -166,10 +166,10 @@ fn parse(message: Value) -> Inbound {
     };
     let last = params.into_iter().next_back().unwrap_or(Value::Nil);
     match method.as_str() {
-        "sstack_state" => {
+        "rel_state" => {
             from_value(last).map_or(Inbound::Other, |state| Inbound::State(Box::new(state)))
         }
-        "sstack_submitted" => from_value(last).map_or(Inbound::Other, Inbound::Submitted),
+        "rel_submitted" => from_value(last).map_or(Inbound::Other, Inbound::Submitted),
         "nvim_error_event" => Inbound::Error(last.to_string()),
         _ => Inbound::Other,
     }
@@ -245,7 +245,7 @@ mod tests {
 
     #[test]
     fn messages_parse_into_what_they_mean() {
-        let submitted = parse(notification("sstack_submitted", Value::from("hi")));
+        let submitted = parse(notification("rel_submitted", Value::from("hi")));
         assert!(matches!(submitted, Inbound::Submitted(text) if text == "hi"));
         let failed = parse(notification("nvim_error_event", Value::from("bad")));
         assert!(matches!(failed, Inbound::Error(text) if text.contains("bad")));
@@ -257,9 +257,9 @@ mod tests {
         for message in [
             reply,
             notification("something_else", Value::Nil),
-            notification("sstack_state", Value::from(1)),
-            notification("sstack_submitted", Value::from(1)),
-            to_value((NOTIFICATION, "sstack_state", Vec::<Value>::new())).unwrap(),
+            notification("rel_state", Value::from(1)),
+            notification("rel_submitted", Value::from(1)),
+            to_value((NOTIFICATION, "rel_state", Vec::<Value>::new())).unwrap(),
         ] {
             assert!(matches!(parse(message), Inbound::Other));
         }

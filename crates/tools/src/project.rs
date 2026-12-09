@@ -4,8 +4,8 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
-use sstack::tools::ToolError;
-use sstack::workspace::{REPOSITORY_ENV, is_protected};
+use rel::tools::ToolError;
+use rel::workspace::{REPOSITORY_ENV, is_protected};
 
 /// The directory a Session works in, which limits what the model can touch.
 #[derive(Debug)]
@@ -133,7 +133,7 @@ mod tests {
     #[test]
     fn a_root_inside_the_data_directory_still_shows_its_files() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join(".sstack/worktrees/1");
+        let root = dir.path().join(".rel/worktrees/1");
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("a.txt"), "").unwrap();
         let project = Project::new(&root).unwrap();

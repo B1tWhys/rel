@@ -41,19 +41,19 @@ use iced::{
 use input::Input;
 use keys::{LayoutKey, ListKey, in_list, kept_from_nvim, pressed, shortcut};
 use menu::{Menu, MenuEvent};
+use rel::commands::{Command, Skill, parse_command};
+use rel::connection::Connections;
+use rel::open_session::{
+    Exit, OpenSessions, Outcome, Place, Refusal, Run, SessionController, SessionState, Start,
+};
+use rel::protocol::{ReportSender, SessionReport};
+use rel::running_harness::{InSession, Phase, RunningHarness};
+use rel::session::{SessionSummary, window_title};
+use rel::vim::VimEvent;
+use rel::workspace::Checkout;
 pub use saved_layout::LayoutFile;
 use saved_layout::{SavedContent, StillThere};
 use session::TrackedSession;
-use sstack::commands::{Command, Skill, parse_command};
-use sstack::connection::Connections;
-use sstack::open_session::{
-    Exit, OpenSessions, Outcome, Place, Refusal, Run, SessionController, SessionState, Start,
-};
-use sstack::protocol::{ReportSender, SessionReport};
-use sstack::running_harness::{InSession, Phase, RunningHarness};
-use sstack::session::{SessionSummary, window_title};
-use sstack::vim::VimEvent;
-use sstack::workspace::Checkout;
 use tiles::{OUTLINE_WIDTH, Tiles};
 
 use crate::asked::Controls;
@@ -239,7 +239,7 @@ pub trait Sessions {
 /// What the process does once the window has closed for a Rebuild.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Relaunch {
-    /// The `sstack-gui` the Rebuild built, to relaunch into.
+    /// The `rel-gui` the Rebuild built, to relaunch into.
     pub binary: PathBuf,
     /// Where the Session that was on screen is stored, which the new binary opens.
     pub session: PathBuf,
@@ -255,7 +255,7 @@ pub struct Ready {
     pub stored: Vec<SessionSummary>,
     /// Where the window opens, archives and renames Sessions as the person asks.
     pub sessions: Box<dyn Sessions>,
-    /// How the window builds `sstack-gui` when the person asks for a Rebuild.
+    /// How the window builds `rel-gui` when the person asks for a Rebuild.
     pub build: Build,
     /// Where the window leaves what to relaunch into as it closes for a Rebuild, for the process
     /// to carry out once iced has torn the window down. Empty if the window closed for any other
@@ -280,7 +280,7 @@ pub struct Window {
     /// Sessions whose archive is under way, kept until the archive finishes so that a failed one
     /// can be listed again.
     archiving: Vec<TrackedSession>,
-    /// How the window builds `sstack-gui` for a Rebuild.
+    /// How the window builds `rel-gui` for a Rebuild.
     build: Build,
     /// The build a Rebuild started, while it runs. Dropping it stops the build.
     building: Option<task::Handle>,
@@ -987,7 +987,7 @@ impl Window {
         if self.layout.root().is_none() {
             return container(text(EMPTY)).center(Fill).into();
         }
-        let build_session = sstack::running_harness::build_info(crate::HARNESS)
+        let build_session = rel::running_harness::build_info(crate::HARNESS)
             .session_id
             .as_deref()
             .and_then(|id| self.build_info_session_link(id));
@@ -1083,7 +1083,7 @@ impl Window {
     fn panel_name(&self, panel: PanelId) -> String {
         match self.layout.content(panel) {
             Some(Content::SessionView(viewing)) => self.position(&viewing.session).map_or_else(
-                || sstack::session::listed_name(None),
+                || rel::session::listed_name(None),
                 |index| self.views[index].listed_name(),
             ),
             Some(Content::EmptySessionView(_)) => NEW_SESSION_TAB.to_owned(),
@@ -1839,7 +1839,7 @@ impl Window {
         iced::exit()
     }
 
-    /// Starts building `sstack-gui` from `checkout` for a Rebuild asked for in the Session at
+    /// Starts building `rel-gui` from `checkout` for a Rebuild asked for in the Session at
     /// position `index`, returning the task that runs the build and reports its end as
     /// [`Message::Built`]. A checkout that cannot be built ends that way too, at once.
     fn start_build(&mut self, checkout: Checkout, index: usize) -> Task<Message> {
@@ -2050,7 +2050,7 @@ fn open_web_link<E: Display>(
 
 /// Returns the lines of the file at `path` under `workspace`, or why there are none to show.
 fn read_code(workspace: &Path, path: &str) -> Shown {
-    match sstack::highlight::highlight_file(workspace, Path::new(path)) {
+    match rel::highlight::highlight_file(workspace, Path::new(path)) {
         Ok(lines) => Shown::Lines(lines),
         Err(error) => Shown::Failed(format!("could not read {path}: {error}")),
     }
@@ -2073,7 +2073,7 @@ fn progress(phase: &Phase) -> Option<&'static str> {
              window again to quit now, or interrupt to carry on.",
         ),
         Phase::DrainingToRebuild { binary: None } => Some(
-            "Building sstack-gui for a Rebuild, which relaunches into this Session once built \
+            "Building rel-gui for a Rebuild, which relaunches into this Session once built \
              and once no Turn is running. Anything waiting for your answer comes back as it was \
              after the relaunch. Interrupt to back out, or close the window to quit instead.",
         ),
@@ -2112,7 +2112,7 @@ fn at_end(viewport: &Viewport) -> bool {
 fn refusal_text(refusal: &Refusal) -> String {
     match refusal {
         Refusal::Busy => "a Turn is already running in this Session".to_owned(),
-        Refusal::Draining => "sstack is quitting, so nothing new can start".to_owned(),
+        Refusal::Draining => "rel is quitting, so nothing new can start".to_owned(),
         Refusal::OthersWorking => {
             "other Sessions are still working, so use /quit to stop them too".to_owned()
         }

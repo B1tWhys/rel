@@ -10,17 +10,17 @@ use anyhow::{Result, bail};
 use iced::Task;
 use iced::futures::future::{self, BoxFuture, FutureExt};
 use iced::widget::text_editor::{Action, Edit};
-use sstack::agent::{Agent, AgentConfig};
-use sstack::commands::Skill;
-use sstack::connection::{
+use rel::agent::{Agent, AgentConfig};
+use rel::commands::Skill;
+use rel::connection::{
     Config, Connections, SecretStore,
     scripted::{Scripted, ScriptedProvider},
 };
-use sstack::open_session::{Place, ReportingApprover, ReportingAsker, Run, Start};
-use sstack::session::{AssistantEntry, Entry, SessionLog, StopReason, ToolCall, Usage};
-use sstack::tools::{SessionInfo, ToolBox, ToolContext, ToolFactory, Workspace};
-use sstack::workspace::{Checkout, Sandbox};
-use sstack_tools::Standard;
+use rel::open_session::{Place, ReportingApprover, ReportingAsker, Run, Start};
+use rel::session::{AssistantEntry, Entry, SessionLog, StopReason, ToolCall, Usage};
+use rel::tools::{SessionInfo, ToolBox, ToolContext, ToolFactory, Workspace};
+use rel::workspace::{Checkout, Sandbox};
+use rel_tools::Standard;
 
 use crate::reports::Reports;
 use crate::window::{LayoutFile, Message, Opened, Ready, Sessions, StartingConnections};

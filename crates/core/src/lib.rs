@@ -1,8 +1,8 @@
-//! The UI-free core of sstack: Sessions, Providers, the tool port and the agent loop.
+//! The UI-free core of rel: Sessions, Providers, the tool port and the agent loop.
 //!
-//! The terminal front end is in [`sstack_cli`](../sstack_cli/index.html), the windowed one in
-//! [`sstack_gui`](../sstack_gui/index.html), and the tools in
-//! [`sstack_tools`](../sstack_tools/index.html). Each depends on this crate, never the reverse.
+//! The terminal front end is in [`rel_cli`](../rel_cli/index.html), the windowed one in
+//! [`rel_gui`](../rel_gui/index.html), and the tools in
+//! [`rel_tools`](../rel_tools/index.html). Each depends on this crate, never the reverse.
 //!
 //! The modules import only downwards through these layers:
 //!

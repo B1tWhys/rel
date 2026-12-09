@@ -11,10 +11,10 @@ use tokio::process::Command;
 
 use super::parse_input;
 use super::project::Project;
-use sstack::connection::ToolSpec;
-use sstack::protocol::Verdict;
-use sstack::tools::{Approver, CommandRequest, Tool, ToolError};
-use sstack::workspace::{Failure, Sandbox};
+use rel::connection::ToolSpec;
+use rel::protocol::Verdict;
+use rel::tools::{Approver, CommandRequest, Tool, ToolError};
+use rel::workspace::{Failure, Sandbox};
 
 /// How long a command may run before it is stopped.
 const TIMEOUT: Duration = Duration::from_mins(10);
@@ -230,8 +230,8 @@ impl Tool for Bash {
 mod tests {
     use super::*;
     use crate::test_support::{AllowAll, disabled, git_project};
-    use sstack::tools::DenyAll;
-    use sstack::workspace::{Containers, MockContainerRuntime};
+    use rel::tools::DenyAll;
+    use rel::workspace::{Containers, MockContainerRuntime};
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
     use std::sync::Mutex;

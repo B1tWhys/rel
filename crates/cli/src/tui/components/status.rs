@@ -5,7 +5,7 @@ use ratatui::layout::Rect;
 use ratatui::text::Line;
 
 use crate::tui::component::Component;
-use sstack::protocol::SessionReport;
+use rel::protocol::SessionReport;
 
 use crate::tui::event::Event;
 use crate::tui::theme;
@@ -99,7 +99,7 @@ mod tests {
     use super::*;
     use crate::tui::test_support::drawn;
     use insta::assert_snapshot;
-    use sstack::protocol::TurnEnd;
+    use rel::protocol::TurnEnd;
 
     #[test]
     fn a_scratch_session_says_so_beside_its_connection() {

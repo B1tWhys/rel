@@ -6,5 +6,5 @@ rustdocflags = [
     # cargo doc --no-deps can document a crate before its dependencies, and
     # rustdoc then renders links to them as plain text without a warning. Each
     # workspace crate that others depend on needs an entry here.
-    "--extern-html-root-url=sstack=..",
+    "--extern-html-root-url=rel=..",
 ]

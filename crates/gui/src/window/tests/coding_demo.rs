@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use sstack::protocol::SpanKind;
+use rel::protocol::SpanKind;
 
 use super::empty::launched;
 use super::layout_keys::shape;

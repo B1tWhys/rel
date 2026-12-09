@@ -1,4 +1,4 @@
-//! The panel that shows what build of sstack is running, from the facts core keeps about the
+//! The panel that shows what build of rel is running, from the facts core keeps about the
 //! build. It has nothing to type or load, so its body is a short list of facts under its bar.
 
 use std::path::{Path, PathBuf};
@@ -7,7 +7,7 @@ use iced::alignment::Vertical;
 use iced::widget::text::Wrapping;
 use iced::widget::{Column, button, column, opaque, row, scrollable, stack, text};
 use iced::{Element, Fill};
-use sstack::running_harness::{self, BuildInfo};
+use rel::running_harness::{self, BuildInfo};
 
 use super::content::BuildInfoPanel;
 use super::menu::{self, Menu};
@@ -147,8 +147,8 @@ mod tests {
         let home = Path::new("/Users/skyler");
 
         assert_eq!(
-            compact(Path::new("/Users/skyler/Developer/sstack"), Some(home)),
-            "~/Developer/sstack"
+            compact(Path::new("/Users/skyler/Developer/rel"), Some(home)),
+            "~/Developer/rel"
         );
         assert_eq!(compact(Path::new("/Users/skyler"), Some(home)), "~");
         assert_eq!(compact(Path::new("/other"), Some(home)), "/other");
@@ -157,19 +157,19 @@ mod tests {
     #[test]
     fn the_facts_shorten_a_path_under_home() {
         let info = BuildInfo {
-            binary: sstack::running_harness::Binary {
-                package: "sstack-gui",
-                name: "sstack-gui",
+            binary: rel::running_harness::Binary {
+                package: "rel-gui",
+                name: "rel-gui",
             },
-            source: "/Users/skyler/Developer/sstack".into(),
+            source: "/Users/skyler/Developer/rel".into(),
             session_id: None,
             profile: "dev",
             version: "0.1.0",
         };
         let mut ui = iced_test::simulator(facts(&info, None, Some(Path::new("/Users/skyler"))));
 
-        assert!(ui.find("~/Developer/sstack").is_ok());
-        assert!(ui.find("/Users/skyler/Developer/sstack").is_err());
+        assert!(ui.find("~/Developer/rel").is_ok());
+        assert!(ui.find("/Users/skyler/Developer/rel").is_err());
     }
 
     #[test]
@@ -199,18 +199,18 @@ mod tests {
     #[test]
     fn the_facts_name_what_the_build_is_and_where_it_came_from() {
         let info = BuildInfo {
-            binary: sstack::running_harness::Binary {
-                package: "sstack-gui",
-                name: "sstack-gui",
+            binary: rel::running_harness::Binary {
+                package: "rel-gui",
+                name: "rel-gui",
             },
-            source: "/projects/sstack".into(),
+            source: "/projects/rel".into(),
             session_id: None,
             profile: "dev",
             version: "0.1.0",
         };
         let mut ui = iced_test::simulator(facts(&info, None, None));
 
-        for words in ["sstack-gui 0.1.0 (dev)", "Built from", "/projects/sstack"] {
+        for words in ["rel-gui 0.1.0 (dev)", "Built from", "/projects/rel"] {
             assert!(ui.find(words).is_ok(), "{words} should be drawn");
         }
     }
@@ -218,11 +218,11 @@ mod tests {
     #[test]
     fn clicking_the_session_shows_it_as_choosing_it_in_a_sessions_list_does() {
         let info = BuildInfo {
-            binary: sstack::running_harness::Binary {
-                package: "sstack-gui",
-                name: "sstack-gui",
+            binary: rel::running_harness::Binary {
+                package: "rel-gui",
+                name: "rel-gui",
             },
-            source: "/projects/sstack/.sstack/worktrees/7".into(),
+            source: "/projects/rel/.rel/worktrees/7".into(),
             session_id: Some("7".to_owned()),
             profile: "dev",
             version: "0.1.0",

@@ -7,7 +7,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
-use sstack::commands::{Suggestion, matching};
+use rel::commands::{Suggestion, matching};
 use unicode_width::UnicodeWidthStr;
 
 use super::wrap::{BORDER, to_u16};

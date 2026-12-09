@@ -8,11 +8,11 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Text};
 use ratatui::widgets::{Paragraph, Wrap};
-use sstack::protocol::{AgentEvent, TurnEnd};
+use rel::protocol::{AgentEvent, TurnEnd};
 
 use crate::describe;
 use crate::tui::component::{Component, KeyOutcome};
-use sstack::protocol::{Replayed, SessionReport};
+use rel::protocol::{Replayed, SessionReport};
 
 use crate::tui::event::{Event, Scroll};
 use crate::tui::theme;
@@ -216,9 +216,9 @@ mod tests {
     use crate::tui::test_support::{bash_call, reply};
     use crate::tui::test_support::{drawn, key, screen};
     use insta::assert_snapshot;
-    use sstack::agent::replay;
-    use sstack::protocol::ToolCallSummary;
-    use sstack::session::{AssistantEntry, Entry, StopReason};
+    use rel::agent::replay;
+    use rel::protocol::ToolCallSummary;
+    use rel::session::{AssistantEntry, Entry, StopReason};
 
     fn transcript(events: Vec<Event>) -> Transcript {
         let mut transcript = Transcript::default();

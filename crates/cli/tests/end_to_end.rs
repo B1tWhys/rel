@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 
+use rel::session::SessionMetadata;
 use serde_json::json;
-use sstack::session::SessionMetadata;
 
-const SECRET_NAME: &str = "SSTACK_E2E_KEY";
+const SECRET_NAME: &str = "REL_E2E_KEY";
 const SECRET: &str = "e2e-secret-value";
 
 fn event(name: &str, data: &str) -> String {
@@ -207,13 +207,13 @@ impl Sandbox {
              [connections.test]\nprovider = \"anthropic\"\nsecret = \"{SECRET_NAME}\"\n\
              base_url = \"{url}\"\n"
         );
-        let directory = config_dir(&self.home).join("sstack");
+        let directory = config_dir(&self.home).join("rel");
         fs::create_dir_all(&directory).unwrap();
         fs::write(directory.join("config.toml"), settings).unwrap();
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_sstack"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rel"));
         command
             .args(args)
             .current_dir(&self.project)
@@ -227,7 +227,7 @@ impl Sandbox {
 
     /// Returns the Session Name of every named Session in the project.
     fn session_names(&self) -> Vec<String> {
-        let sessions = data_dir(&self.home).join("sstack/sessions");
+        let sessions = data_dir(&self.home).join("rel/sessions");
         let projects = fs::read_dir(sessions).unwrap();
         let files = projects.flat_map(|project| fs::read_dir(project.unwrap().path()).unwrap());
         files

@@ -9,7 +9,7 @@ use ratatui::layout::{Constraint, Rect};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 
 use crate::tui::component::{Component, KeyOutcome};
-use sstack::protocol::{ApprovalRequest, HostAnswer, HostApprovalRequest, SessionReport, Verdict};
+use rel::protocol::{ApprovalRequest, HostAnswer, HostApprovalRequest, SessionReport, Verdict};
 
 use crate::tui::event::{Action, Event};
 use crate::tui::theme;
@@ -162,8 +162,8 @@ mod tests {
     use super::*;
     use crate::tui::test_support::{drawn, key, screen};
     use insta::assert_snapshot;
-    use sstack::protocol::{HostAnswer, HostApprovalRequest, Reply, TurnEnd};
-    use sstack::tools::CommandRequest;
+    use rel::protocol::{HostAnswer, HostApprovalRequest, Reply, TurnEnd};
+    use rel::tools::CommandRequest;
     use tokio::sync::oneshot;
 
     fn ask(approval: &mut Approval, command: &str) -> oneshot::Receiver<Verdict> {

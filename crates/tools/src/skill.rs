@@ -3,9 +3,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::parse_input;
-use sstack::commands::{self, Skill};
-use sstack::connection::ToolSpec;
-use sstack::tools::{Tool, ToolError};
+use rel::commands::{self, Skill};
+use rel::connection::ToolSpec;
+use rel::tools::{Tool, ToolError};
 
 /// The tool for loading the instructions of an installed [`Skill`], which may live outside the
 /// project. It also lists the files beside the instructions, without opening anything else out
@@ -67,7 +67,7 @@ impl Tool for UseSkill {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sstack::commands::Scope;
+    use rel::commands::Scope;
     use std::fs;
     use std::path::Path;
 

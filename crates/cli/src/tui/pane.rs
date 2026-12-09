@@ -7,13 +7,13 @@ use crossterm::cursor::SetCursorStyle;
 use crossterm::event::KeyEvent;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use sstack::agent::AgentHandle;
-use sstack::commands::{self, Skill};
-use sstack::connection::Connections;
-use sstack::open_session::{SessionController, SessionState};
-use sstack::protocol::{Replayed, SessionReport, TurnEnd};
-use sstack::running_harness::Waits;
-use sstack::session::{self, Naming, SessionSummary};
+use rel::agent::AgentHandle;
+use rel::commands::{self, Skill};
+use rel::connection::Connections;
+use rel::open_session::{SessionController, SessionState};
+use rel::protocol::{Replayed, SessionReport, TurnEnd};
+use rel::running_harness::Waits;
+use rel::session::{self, Naming, SessionSummary};
 
 use super::component::{Component, KeyOutcome};
 use super::components::{

@@ -130,13 +130,10 @@ mod tests {
         assert_eq!(request.questions, [question()]);
         request
             .reply
-            .send(Response::Answered(vec![Answer::Own("sstack".into())]));
+            .send(Response::Answered(vec![Answer::Own("rel".into())]));
 
         let answers = asking.await.unwrap();
-        assert_eq!(
-            answers,
-            Response::Answered(vec![Answer::Own("sstack".into())])
-        );
+        assert_eq!(answers, Response::Answered(vec![Answer::Own("rel".into())]));
     }
 
     #[tokio::test]

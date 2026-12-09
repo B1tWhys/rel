@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 use super::parse_input;
 use address::{Reach, Resolver};
 use page::Page;
-use sstack::connection::ToolSpec;
-use sstack::tools::{FetchRequest, HostApprover, HostVerdict, Tool, ToolError};
+use rel::connection::ToolSpec;
+use rel::tools::{FetchRequest, HostApprover, HostVerdict, Tool, ToolError};
 
 /// The most characters of a page returned by one call. The model asks for the rest with
 /// `offset`.
@@ -33,7 +33,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// What fetches call themselves. Some servers, GitHub's API among them, refuse a request that
 /// names nothing.
-const USER_AGENT: &str = concat!("sstack/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = concat!("rel/", env!("CARGO_PKG_VERSION"));
 
 /// The most characters of an error reply's body shown with its status.
 const MAX_ERROR_CHARS: usize = 2_000;
@@ -286,8 +286,8 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
+    use rel::tools::{FetchRequest, HostVerdict};
     use serde_json::json;
-    use sstack::tools::{FetchRequest, HostVerdict};
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 

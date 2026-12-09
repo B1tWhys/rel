@@ -173,7 +173,7 @@ fn image_tag() -> String {
         let _ = write!(hex, "{byte:02x}");
         hex
     });
-    format!("sstack-sandbox:{}", &hex[..12])
+    format!("rel-sandbox:{}", &hex[..12])
 }
 
 /// Builds the image tagged `tag` unless `runtime` already has it.
@@ -270,7 +270,7 @@ fn cache_volume(workspace: &Path) -> String {
     for byte in &digest[..6] {
         let _ = write!(hex, "{byte:02x}");
     }
-    format!("sstack-cargo-{hex}")
+    format!("rel-cargo-{hex}")
 }
 
 /// Returns the command that runs `script` in the container, stopped after `limit`.
@@ -339,7 +339,7 @@ impl Sandbox {
 
     /// Returns the name of this Sandbox's container.
     fn name(&self) -> String {
-        format!("sstack-{}", self.session)
+        format!("rel-{}", self.session)
     }
 
     /// Runs `script` with bash in the Workspace and returns what it did, stopping it after
@@ -400,7 +400,7 @@ impl Sandbox {
     async fn check_owner(&self, runtime: &dyn ContainerRuntime) -> Result<(), String> {
         let probe = self
             .workspace
-            .join(format!(".sstack-owner-check-{}", self.session));
+            .join(format!(".rel-owner-check-{}", self.session));
         let touch = ["touch".to_owned(), probe.display().to_string()];
         let _ = runtime.exec(&self.name(), &touch).await;
         let owner = std::fs::symlink_metadata(&probe).map(|m| m.uid()).ok();
@@ -517,8 +517,8 @@ mod tests {
 
     #[test]
     fn a_worktree_and_its_main_checkout_share_one_build_cache() {
-        let main = Path::new("/projects/sstack");
-        let worktree = main.join(".sstack/worktrees/7");
+        let main = Path::new("/projects/rel");
+        let worktree = main.join(".rel/worktrees/7");
         assert_eq!(cache_volume(main), cache_volume(&worktree));
         assert_ne!(
             cache_volume(main),
@@ -601,13 +601,7 @@ mod tests {
     #[tokio::test]
     async fn containers_of_harnesses_that_have_gone_are_removed() {
         let mut runtime = MockContainerRuntime::new();
-        let names = || {
-            vec![
-                "sstack-gone".into(),
-                "sstack-live".into(),
-                "sstack-x".into(),
-            ]
-        };
+        let names = || vec!["rel-gone".into(), "rel-live".into(), "rel-x".into()];
         runtime.expect_sandboxes().returning(names);
         let harness = |pid| {
             Some(Inspected {
@@ -618,13 +612,13 @@ mod tests {
         };
         let own = i32::try_from(std::process::id()).unwrap();
         runtime.expect_inspect().returning(move |name| match name {
-            "sstack-gone" => harness(Some(i32::MAX)),
-            "sstack-live" => harness(Some(own)),
+            "rel-gone" => harness(Some(i32::MAX)),
+            "rel-live" => harness(Some(own)),
             _ => harness(None),
         });
         runtime
             .expect_remove()
-            .with(eq("sstack-gone"))
+            .with(eq("rel-gone"))
             .times(1)
             .return_const(());
         remove_orphans(&runtime).await;
@@ -652,7 +646,7 @@ mod tests {
         runtime
             .expect_build_image()
             .returning(|_, _| Err(RuntimeError("no network".into())));
-        let failure = ensure_image(&runtime, "sstack-sandbox:test").await;
+        let failure = ensure_image(&runtime, "rel-sandbox:test").await;
         let expected = "the image did not build: no network";
         assert_eq!(failure, Err(Failure::Unavailable(expected.to_owned())));
     }
@@ -665,14 +659,14 @@ mod tests {
         let workspace = dir.path().to_owned();
         runtime
             .expect_start()
-            .withf(move |spec| spec.name == "sstack-7" && spec.workspace == workspace)
+            .withf(move |spec| spec.name == "rel-7" && spec.workspace == workspace)
             .times(1)
             .returning(|_| Ok(()));
         runtime
             .expect_exec()
             .withf(|name, argv| {
                 let bounded = ["timeout", "--kill-after=5s", "60s", "bash", "-c", "ls"];
-                name == "sstack-7" && argv == bounded
+                name == "rel-7" && argv == bounded
             })
             .times(2)
             .returning(|_, _| Ok(finished(0, "a\n")));
@@ -780,7 +774,7 @@ mod tests {
         runtime.expect_exec().withf(|_, argv| asked(argv)).never();
         runtime
             .expect_remove()
-            .with(eq("sstack-7"))
+            .with(eq("rel-7"))
             .times(1)
             .return_const(());
         runtime.expect_remove_detached().never();
@@ -807,7 +801,7 @@ mod tests {
         let mut runtime = working();
         runtime
             .expect_remove_detached()
-            .with(eq("sstack-7"))
+            .with(eq("rel-7"))
             .times(1)
             .return_const(());
         let sandbox = sandbox(MockContainerRuntime::new(), Path::new("/w"));
@@ -823,8 +817,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fs::write(root.join(".git"), "gitdir: elsewhere").unwrap();
-        fs::create_dir_all(root.join(".sstack/worktrees/8")).unwrap();
-        fs::write(root.join(".sstack/worktrees/8/.env"), "").unwrap();
+        fs::create_dir_all(root.join(".rel/worktrees/8")).unwrap();
+        fs::write(root.join(".rel/worktrees/8/.env"), "").unwrap();
         fs::create_dir_all(root.join("app")).unwrap();
         fs::write(root.join(".gitignore"), ".env*\n").unwrap();
         fs::write(root.join(".env"), "").unwrap();
@@ -836,7 +830,7 @@ mod tests {
         assert_eq!(
             found,
             [
-                Mask::Directory(root.join(".sstack")),
+                Mask::Directory(root.join(".rel")),
                 Mask::File(root.join(".env")),
                 Mask::File(root.join(".git")),
                 Mask::File(root.join("app/.env.local")),
@@ -864,7 +858,7 @@ mod tests {
     #[test]
     fn the_image_tag_follows_the_containerfile() {
         let tag = image_tag();
-        assert!(tag.starts_with("sstack-sandbox:"));
-        assert_eq!(tag.len(), "sstack-sandbox:".len() + 12);
+        assert!(tag.starts_with("rel-sandbox:"));
+        assert_eq!(tag.len(), "rel-sandbox:".len() + 12);
     }
 }

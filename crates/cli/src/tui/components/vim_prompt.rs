@@ -10,9 +10,9 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
-use sstack::commands::Suggestion;
-use sstack::vim::layout::{Wrapped, wrap_to};
-use sstack::vim::{Draft, Vim, VimEvent, VimMode, VimState};
+use rel::commands::Suggestion;
+use rel::vim::layout::{Wrapped, wrap_to};
+use rel::vim::{Draft, Vim, VimEvent, VimMode, VimState};
 use unicode_width::UnicodeWidthStr;
 
 use super::suggestions::{Choice, SuggestionList};
@@ -385,7 +385,7 @@ impl Component for VimPrompt {
 mod tests {
     use insta::assert_snapshot;
     use ratatui::backend::TestBackend;
-    use sstack::vim::{VimCmdline, VimFailure};
+    use rel::vim::{VimCmdline, VimFailure};
     use tokio::sync::mpsc;
 
     use super::*;

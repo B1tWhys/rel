@@ -9,12 +9,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The directory under the main checkout where sstack keeps its files.
-pub(crate) const DATA_DIR: &str = ".sstack";
+/// The directory under the main checkout where rel keeps its files.
+pub(crate) const DATA_DIR: &str = ".rel";
 /// The directory under `DATA_DIR` that holds every Session's worktree.
 const WORKTREES_DIR: &str = "worktrees";
 /// The line that keeps `DATA_DIR` out of git, wherever a project's ignore rules live.
-const EXCLUDE_LINE: &str = ".sstack/";
+const EXCLUDE_LINE: &str = ".rel/";
 
 /// Variables with which git points its child processes at one repository. Any git run from inside
 /// a hook inherits them, and they must go, because they are wrong anywhere but that repository,
@@ -37,7 +37,7 @@ pub enum Checkout {
     Worktree,
 }
 
-/// Returns the directory in the main checkout `main` where sstack and its interfaces keep the
+/// Returns the directory in the main checkout `main` where rel and its interfaces keep the
 /// project's own files, such as Session worktrees. It is a Protected Path, so the model never
 /// sees what is in it, and git ignores it once any Session has a worktree. It need not exist.
 #[must_use]
@@ -271,7 +271,7 @@ mod tests {
         let worktree = create_worktree(dir.path(), "7").unwrap();
 
         assert_eq!(worktree, worktree_path(dir.path(), "7"));
-        assert!(worktree.starts_with(dir.path().join(".sstack")));
+        assert!(worktree.starts_with(dir.path().join(".rel")));
         let current = git(&worktree, &["branch", "--show-current"]).unwrap();
         assert_eq!(current.trim(), "session/7");
         assert_eq!(git(dir.path(), &["status", "--porcelain"]).unwrap(), "");

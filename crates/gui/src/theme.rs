@@ -12,7 +12,7 @@ use iced::theme::Palette;
 use iced::theme::palette::{Pair, deviate, mix};
 use iced::widget::{button, container, pick_list, scrollable, text};
 use iced::{Border, Color, Shadow, Theme, color};
-use sstack::protocol::SpanKind;
+use rel::protocol::SpanKind;
 
 /// The window's background, near black.
 const BACKGROUND: Color = color!(0x000505);
@@ -52,7 +52,7 @@ const HOVER_LIFT: f32 = 0.1;
 /// follow the system's light or dark setting.
 pub fn theme() -> Theme {
     Theme::custom(
-        "sstack",
+        "rel",
         Palette {
             background: BACKGROUND,
             text: TEXT,

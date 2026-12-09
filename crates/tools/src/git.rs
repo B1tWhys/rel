@@ -11,9 +11,9 @@ use tokio::process::Command;
 
 use super::parse_input;
 use super::project::Project;
-use sstack::connection::ToolSpec;
-use sstack::tools::{Tool, ToolError};
-use sstack::workspace::{REPOSITORY_ENV, is_protected};
+use rel::connection::ToolSpec;
+use rel::tools::{Tool, ToolError};
+use rel::workspace::{REPOSITORY_ENV, is_protected};
 
 /// How long a command may run before it is stopped.
 const TIMEOUT: Duration = Duration::from_mins(10);
@@ -35,7 +35,7 @@ const ALLOWED: &[&str] = &[
 
 /// The names that a pathspec must never include, so a git command cannot reach what the file
 /// tools hide from the model.
-const EXCLUDED_NAMES: &[&str] = &[".git", ".sstack", ".env", ".env.*"];
+const EXCLUDED_NAMES: &[&str] = &[".git", ".rel", ".env", ".env.*"];
 
 /// The global git options that could point a command at another repository or run a configured
 /// program, which the tool refuses even on an allowed subcommand.
@@ -498,7 +498,7 @@ impl Tool for Git {
 mod tests {
     use super::*;
     use crate::project::Project;
-    use sstack::workspace::test_support::repository;
+    use rel::workspace::test_support::repository;
     use std::fs;
     use std::process::Command as StdCommand;
 
@@ -516,7 +516,7 @@ mod tests {
         String::from_utf8_lossy(&output.stdout).into_owned()
     }
 
-    /// Returns a git process in `root`, unaffected by any hook sstack runs under.
+    /// Returns a git process in `root`, unaffected by any hook rel runs under.
     fn host_git(root: &Path) -> StdCommand {
         let mut command = StdCommand::new("git");
         command.arg("-C").arg(root);
@@ -587,10 +587,10 @@ mod tests {
         let (dir, tool) = repo();
         commit(dir.path(), ".env", "SECRET");
         commit(dir.path(), "a.txt", "one");
-        fs::create_dir(dir.path().join(".sstack")).unwrap();
-        commit(dir.path(), ".sstack/notes", "hidden");
+        fs::create_dir(dir.path().join(".rel")).unwrap();
+        commit(dir.path(), ".rel/notes", "hidden");
         fs::write(dir.path().join(".env"), "SECRET\nchanged").unwrap();
-        fs::write(dir.path().join(".sstack/notes"), "hidden\nchanged").unwrap();
+        fs::write(dir.path().join(".rel/notes"), "hidden\nchanged").unwrap();
         fs::write(dir.path().join("a.txt"), "one\nchanged").unwrap();
         fs::write(dir.path().join(".env.local"), "also secret").unwrap();
 
@@ -607,7 +607,7 @@ mod tests {
         for output in &outputs {
             assert!(!output.contains(".env"), "{output}");
             assert!(!output.contains("SECRET"), "{output}");
-            assert!(!output.contains(".sstack"), "{output}");
+            assert!(!output.contains(".rel"), "{output}");
             assert!(!output.contains("hidden"), "{output}");
         }
         let status = &outputs[0];
@@ -827,11 +827,7 @@ mod tests {
 
         let without_separator = expanded(&["status".to_owned()], false);
         assert!(without_separator.iter().any(|arg| arg == "--"));
-        assert!(
-            without_separator
-                .iter()
-                .any(|arg| arg == ":(exclude).sstack")
-        );
+        assert!(without_separator.iter().any(|arg| arg == ":(exclude).rel"));
     }
 
     #[test]

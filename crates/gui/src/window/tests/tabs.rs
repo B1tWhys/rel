@@ -66,7 +66,7 @@ async fn a_build_info_tab_is_named_after_the_panel_type() {
     ));
     pressed(&mut window, [LayoutKey::Arrange(Kind::Tabs)]);
 
-    let untitled = sstack::session::listed_name(None);
+    let untitled = rel::session::listed_name(None);
     assert_eq!(words(&window, list), ["Build Info", untitled.as_str()]);
 }
 
@@ -80,7 +80,7 @@ async fn a_menu_bar_tab_is_named_after_the_panel_type() {
     ));
     pressed(&mut window, [LayoutKey::Arrange(Kind::Tabs)]);
 
-    let untitled = sstack::session::listed_name(None);
+    let untitled = rel::session::listed_name(None);
     assert_eq!(words(&window, list), ["Menu Bar", untitled.as_str()]);
 }
 
@@ -109,7 +109,7 @@ async fn a_tab_holding_several_panels_is_named_after_the_one_with_focus_last_and
 async fn a_session_view_whose_session_has_no_name_yet_is_named_as_the_sessions_list_names_it() {
     let (_dir, mut window) = window(vec![]);
     pressed(&mut window, [LayoutKey::Arrange(Kind::Tabs)]);
-    let untitled = sstack::session::listed_name(None);
+    let untitled = rel::session::listed_name(None);
     assert_eq!(
         words(&window, list(&window)),
         ["Sessions", untitled.as_str()]

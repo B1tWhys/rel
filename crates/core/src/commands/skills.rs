@@ -1,4 +1,4 @@
-//! The [`Skill`]s a project and a person keep in the `.agents/skills` directories that sstack
+//! The [`Skill`]s a project and a person keep in the `.agents/skills` directories that rel
 //! shares with other agent tools, such as Codex, and how they are found.
 
 use std::collections::{HashMap, HashSet};

@@ -4975,6 +4975,104 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
+name = "rel"
+version = "0.1.0"
+dependencies = [
+ "apple-native-keyring-store",
+ "async-trait",
+ "bon",
+ "dirs",
+ "dotenvy",
+ "futures",
+ "genai",
+ "globset",
+ "home",
+ "ignore",
+ "keyring-core",
+ "mockall",
+ "nix 0.31.3",
+ "nucleo-matcher",
+ "regex",
+ "rmpv",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "slug",
+ "syntect",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "two-face",
+ "unicode-width",
+ "yaml-rust2",
+ "zbus-secret-service-keyring-store",
+]
+
+[[package]]
+name = "rel-cli"
+version = "0.1.0"
+dependencies = [
+ "anstyle",
+ "anstyle-lossy",
+ "anyhow",
+ "async-trait",
+ "bon",
+ "clap",
+ "crossterm",
+ "futures",
+ "insta",
+ "ratatui",
+ "rel",
+ "rel-tools",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "unicode-width",
+]
+
+[[package]]
+name = "rel-gui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "euclid",
+ "iced",
+ "iced_test",
+ "lucide-icons",
+ "opener",
+ "rel",
+ "rel-tools",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "rel-tools"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bon",
+ "dom_smoothie",
+ "htmd",
+ "ignore",
+ "regex",
+ "rel",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+ "wiremock",
+]
+
+[[package]]
 name = "renderdoc-sys"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5729,104 +5827,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eda41003dc44290527a59b13432d4a0379379fa074b70174882adfbdfd917844"
 dependencies = [
  "bitflags 2.13.2",
-]
-
-[[package]]
-name = "sstack"
-version = "0.1.0"
-dependencies = [
- "apple-native-keyring-store",
- "async-trait",
- "bon",
- "dirs",
- "dotenvy",
- "futures",
- "genai",
- "globset",
- "home",
- "ignore",
- "keyring-core",
- "mockall",
- "nix 0.31.3",
- "nucleo-matcher",
- "regex",
- "rmpv",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "slug",
- "syntect",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "toml",
- "two-face",
- "unicode-width",
- "yaml-rust2",
- "zbus-secret-service-keyring-store",
-]
-
-[[package]]
-name = "sstack-cli"
-version = "0.1.0"
-dependencies = [
- "anstyle",
- "anstyle-lossy",
- "anyhow",
- "async-trait",
- "bon",
- "clap",
- "crossterm",
- "futures",
- "insta",
- "ratatui",
- "serde_json",
- "sstack",
- "sstack-tools",
- "tempfile",
- "tokio",
- "tokio-util",
- "unicode-width",
-]
-
-[[package]]
-name = "sstack-gui"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "euclid",
- "iced",
- "iced_test",
- "lucide-icons",
- "opener",
- "serde",
- "serde_json",
- "sstack",
- "sstack-tools",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "sstack-tools"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "bon",
- "dom_smoothie",
- "htmd",
- "ignore",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "sstack",
- "tempfile",
- "tokio",
- "url",
- "wiremock",
 ]
 
 [[package]]

@@ -36,20 +36,20 @@ use crossterm::execute;
 use crossterm::style::Print;
 use event::{Event, EventReceiver, EventSender, SessionSender};
 use pane::Opened;
-use sstack::agent::AgentHandle;
-use sstack::commands::Skill;
-use sstack::open_session::{
+use rel::agent::AgentHandle;
+use rel::commands::Skill;
+use rel::open_session::{
     AskedConnection, Start, installed_skills, listed_sessions, main_checkout, personal_skills,
     prepare, session_store, starting_scratch_session, starting_session,
 };
-use sstack::open_session::{Exit, ReportingApprover, ReportingAsker};
-use sstack::protocol::{ReportSender, SessionReport};
-use sstack::running_harness;
-use sstack::session::{SessionStore, SessionSummary};
-use sstack::tools::{Approver, Asker};
-use sstack::workspace::{Checkout, Containers};
-use sstack::{session, workspace};
-use sstack_tools::Standard;
+use rel::open_session::{Exit, ReportingApprover, ReportingAsker};
+use rel::protocol::{ReportSender, SessionReport};
+use rel::running_harness;
+use rel::session::{SessionStore, SessionSummary};
+use rel::tools::{Approver, Asker};
+use rel::workspace::{Checkout, Containers};
+use rel::{session, workspace};
+use rel_tools::Standard;
 use theme::ColorDepth;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;

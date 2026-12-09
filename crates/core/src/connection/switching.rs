@@ -242,7 +242,7 @@ mod tests {
         let log = dir.path().join("1.jsonl");
         let mut connections = built_in(log.clone());
         let unset = Connection {
-            secret: "SSTACK_TEST_SECRET_NOTHING_SETS".into(),
+            secret: "REL_TEST_SECRET_NOTHING_SETS".into(),
             ..connections.config.connection(None).unwrap().clone()
         };
         connections.config.connections.insert("unset".into(), unset);

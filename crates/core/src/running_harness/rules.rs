@@ -412,7 +412,7 @@ mod tests {
 
     #[test]
     fn the_harness_follows_its_transitions() {
-        let binary = PathBuf::from("/bin/sstack");
+        let binary = PathBuf::from("/bin/rel");
         let rebuilding = || Phase::DrainingToRebuild { binary: None };
         let built = || Phase::DrainingToRebuild {
             binary: Some(binary.clone()),

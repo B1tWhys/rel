@@ -6,7 +6,7 @@ use std::sync::Arc;
 use keyring_core::{CredentialStore, Entry, set_default_store};
 
 /// The service name secrets are filed under in the system keyring.
-const KEYRING_SERVICE: &str = "sstack";
+const KEYRING_SERVICE: &str = "rel";
 
 /// No source held the named secret.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -114,8 +114,8 @@ mod tests {
     #[test]
     fn the_keyring_wins_over_a_dotenv_file() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join(".env"), "SSTACK_TEST_A=from-file\n").unwrap();
-        let found = resolve_secret("SSTACK_TEST_A", &Stored(Some("stored")), dir.path());
+        fs::write(dir.path().join(".env"), "REL_TEST_A=from-file\n").unwrap();
+        let found = resolve_secret("REL_TEST_A", &Stored(Some("stored")), dir.path());
         assert_eq!(found.unwrap(), "stored");
     }
 
@@ -130,25 +130,25 @@ mod tests {
     #[test]
     fn dotenv_files_supply_only_the_requested_value() {
         let dir = tempfile::tempdir().unwrap();
-        let contents = "# comment\nOTHER=no\nnot a pair\nexport SSTACK_TEST_B=\"quoted\"\n";
+        let contents = "# comment\nOTHER=no\nnot a pair\nexport REL_TEST_B=\"quoted\"\n";
         fs::write(dir.path().join(".env"), contents).unwrap();
-        let found = resolve_secret("SSTACK_TEST_B", &Stored(None), dir.path());
+        let found = resolve_secret("REL_TEST_B", &Stored(None), dir.path());
         assert_eq!(found.unwrap(), "quoted");
     }
 
     #[test]
     fn an_empty_value_counts_as_missing() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join(".env"), "SSTACK_TEST_C=\n").unwrap();
-        let found = resolve_secret("SSTACK_TEST_C", &Stored(None), dir.path());
-        assert_eq!(found.unwrap_err(), MissingSecret("SSTACK_TEST_C".into()));
+        fs::write(dir.path().join(".env"), "REL_TEST_C=\n").unwrap();
+        let found = resolve_secret("REL_TEST_C", &Stored(None), dir.path());
+        assert_eq!(found.unwrap_err(), MissingSecret("REL_TEST_C".into()));
     }
 
     #[test]
     fn single_quotes_keep_a_dollar_sign_in_a_secret() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join(".env"), "SSTACK_TEST_E='pa$$word'\n").unwrap();
-        let found = resolve_secret("SSTACK_TEST_E", &Stored(None), dir.path());
+        fs::write(dir.path().join(".env"), "REL_TEST_E='pa$$word'\n").unwrap();
+        let found = resolve_secret("REL_TEST_E", &Stored(None), dir.path());
         assert_eq!(found.unwrap(), "pa$$word");
     }
 
@@ -156,15 +156,15 @@ mod tests {
     fn a_directory_in_place_of_a_dotenv_file_counts_as_missing() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join(".env")).unwrap();
-        let found = resolve_secret("SSTACK_TEST_F", &Stored(None), dir.path());
-        assert_eq!(found.unwrap_err(), MissingSecret("SSTACK_TEST_F".into()));
+        let found = resolve_secret("REL_TEST_F", &Stored(None), dir.path());
+        assert_eq!(found.unwrap_err(), MissingSecret("REL_TEST_F".into()));
     }
 
     #[test]
     fn a_missing_secret_names_itself_without_a_dotenv_file() {
         let dir = tempfile::tempdir().unwrap();
-        let error = resolve_secret("SSTACK_TEST_D", &Stored(None), dir.path()).unwrap_err();
-        assert!(error.to_string().contains("SSTACK_TEST_D"));
+        let error = resolve_secret("REL_TEST_D", &Stored(None), dir.path()).unwrap_err();
+        assert!(error.to_string().contains("REL_TEST_D"));
     }
 
     #[test]

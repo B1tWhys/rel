@@ -3,7 +3,7 @@
 -- would hang for as long as nvim waits on a key, such as the one after `f`.
 local api, fn = vim.api, vim.fn
 local text, cursor = ...
-local namespace = api.nvim_create_namespace("sstack")
+local namespace = api.nvim_create_namespace("rel")
 
 -- Returns the channel to the process that embedded this nvim.
 local function embedder()
@@ -97,7 +97,7 @@ local function push()
   local starts = line_starts(lines)
   local position = api.nvim_win_get_cursor(0)
   local mode = fn.mode(1)
-  vim.rpcnotify(channel, "sstack_state", {
+  vim.rpcnotify(channel, "rel_state", {
     text = table.concat(lines, "\n"),
     cursor = starts[position[1]] + position[2],
     mode = MODES[mode:sub(1, 1)] or "normal",
@@ -149,7 +149,7 @@ end
 -- Replaces the whole buffer, as when a suggestion completes what the person typed, and puts the
 -- cursor where `cursor` says. The text is treated like the draft at startup, so undo keeps the
 -- earlier text rather than the replacement.
-function _G.sstack_replace(text, cursor)
+function _G.rel_replace(text, cursor)
   local lines = vim.split(text, "\n", { plain = true })
   local undolevels = vim.o.undolevels
   vim.o.undolevels = -1
@@ -168,9 +168,9 @@ function _G.sstack_replace(text, cursor)
   api.nvim_input(column >= #lines[row] and "<Cmd>startinsert!<CR>" or "<Cmd>startinsert<CR>")
 end
 
-function _G.sstack_submit()
+function _G.rel_submit()
   local lines = api.nvim_buf_get_lines(0, 0, -1, true)
-  vim.rpcnotify(channel, "sstack_submitted", table.concat(lines, "\n"))
+  vim.rpcnotify(channel, "rel_submitted", table.concat(lines, "\n"))
   api.nvim_buf_set_lines(0, 0, -1, true, {})
   vim.cmd.startinsert()
 end
@@ -183,10 +183,10 @@ load_draft()
 -- Enter in Normal mode submits. The mapping is local to the buffer, so it wins over any the
 -- person's config made for Enter, and `nowait` stops a longer mapping that starts with Enter from
 -- holding it back.
-vim.keymap.set("n", "<CR>", _G.sstack_submit, {
+vim.keymap.set("n", "<CR>", _G.rel_submit, {
   buffer = true,
   nowait = true,
-  desc = "Submit to sstack",
+  desc = "Submit to rel",
 })
 
 api.nvim_create_autocmd({

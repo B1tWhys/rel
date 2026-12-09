@@ -7,15 +7,15 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use anyhow::Result;
-use sstack::agent::{QueuedPrompts, TurnContext};
-use sstack::open_session::{
+use rel::agent::{QueuedPrompts, TurnContext};
+use rel::open_session::{
     Place, Run, Start, prepare, resuming, session_store, starting_scratch_session,
 };
-use sstack::protocol::{AgentEvent, ReportSender, TurnEnd};
-use sstack::session::{self, SessionSummary};
-use sstack::tools::DenyAll;
-use sstack::workspace::Containers;
-use sstack_tools::Standard;
+use rel::protocol::{AgentEvent, ReportSender, TurnEnd};
+use rel::session::{self, SessionSummary};
+use rel::tools::DenyAll;
+use rel::workspace::Containers;
+use rel_tools::Standard;
 use tokio_util::sync::CancellationToken;
 
 use crate::Args;
@@ -193,7 +193,7 @@ fn tool_finished(name: &str, is_error: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sstack::protocol::ToolCallSummary;
+    use rel::protocol::ToolCallSummary;
 
     /// Describes a stored, blank Scratch Session with id "7".
     fn stored_scratch() -> SessionSummary {

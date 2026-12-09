@@ -12,7 +12,7 @@ use crate::{session, workspace};
 /// What a Session is called before anything names it, and while its Session Name is being made.
 pub const UNTITLED: &str = "new session";
 /// The name of the harness, which ends every window title.
-const HARNESS_NAME: &str = "sstack";
+const HARNESS_NAME: &str = "rel";
 /// The most characters a Session Name made from the person's words may have.
 const MAX_CHARS: usize = 60;
 /// What marks a Session Name as cut short.
@@ -235,8 +235,8 @@ mod tests {
     fn an_untitled_session_is_listed_as_new_and_titled_by_the_harness() {
         assert_eq!(listed_name(None), UNTITLED);
         assert_eq!(listed_name(Some("name")), "name");
-        assert_eq!(window_title(None), "sstack");
-        assert_eq!(window_title(Some("name")), "name - sstack");
+        assert_eq!(window_title(None), "rel");
+        assert_eq!(window_title(Some("name")), "name - rel");
     }
 
     #[tokio::test]

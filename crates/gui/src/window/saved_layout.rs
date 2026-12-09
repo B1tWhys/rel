@@ -19,9 +19,9 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use rel::commands::Suggestion;
+use rel::open_session::Place;
 use serde::{Deserialize, Serialize};
-use sstack::commands::Suggestion;
-use sstack::open_session::Place;
 use tempfile::NamedTempFile;
 
 use super::StartingConnections;

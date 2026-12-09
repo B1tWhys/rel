@@ -14,21 +14,21 @@ use crossterm::terminal::SetTitle;
 use ratatui::backend::Backend;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::{Frame, Terminal};
-use sstack::commands::Command;
-use sstack::open_session::{Exit, OpenSessions, Outcome, Refusal, SessionController, SessionState};
-use sstack::running_harness::{InSession, Phase, RunningHarness};
-use sstack::session::{self, SessionSummary};
-use sstack::vim::{VimEvent, VimFailure};
-use sstack::workspace::Checkout;
+use rel::commands::Command;
+use rel::open_session::{Exit, OpenSessions, Outcome, Refusal, SessionController, SessionState};
+use rel::running_harness::{InSession, Phase, RunningHarness};
+use rel::session::{self, SessionSummary};
+use rel::vim::{VimEvent, VimFailure};
+use rel::workspace::Checkout;
 
 use super::component::{Component, KeyOutcome};
 use super::components::{Activity, Row, SIDEBAR_WIDTH, Sidebar};
-use sstack::protocol::SessionReport;
+use rel::protocol::SessionReport;
 
 use super::event::{Action, Event, EventReceiver};
 use super::pane::{Opened, Pane};
 use super::theme::ColorDepth;
-use sstack::open_session::{Place, Start};
+use rel::open_session::{Place, Start};
 
 /// The reason given to the person when a Session cannot be put away during a Turn.
 const BUSY: &str = "a Turn is running: wait for it to end, or press Alt-C to cancel it";
@@ -733,13 +733,13 @@ mod tests {
     use insta::assert_snapshot;
     use ratatui::backend::TestBackend;
     use ratatui::style::Color;
-    use sstack::connection::{
+    use rel::connection::{
         ModelRequest, Provider, ProviderError, StreamEvent,
         scripted::{Scripted, ScriptedProvider},
     };
-    use sstack::protocol::TurnEnd;
-    use sstack::session::{self, AssistantEntry, Entry, SessionLog, StopReason, ToolCall};
-    use sstack::vim::{Draft, VimMode, VimState};
+    use rel::protocol::TurnEnd;
+    use rel::session::{self, AssistantEntry, Entry, SessionLog, StopReason, ToolCall};
+    use rel::vim::{Draft, VimMode, VimState};
     use std::cell::RefCell;
     use std::fs;
     use std::path::PathBuf;
@@ -2065,7 +2065,7 @@ mod tests {
 
     /// The new binary a test build produces.
     fn binary() -> PathBuf {
-        PathBuf::from("/bin/sstack")
+        PathBuf::from("/bin/rel")
     }
 
     fn built() -> Event {

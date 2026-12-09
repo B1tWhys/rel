@@ -1,6 +1,6 @@
 # iced 0.14 code display: built-ins and ceilings
 
-Research notes for a syntax-highlighted read-only code view in `sstack_gui`.
+Research notes for a syntax-highlighted read-only code view in `rel_gui`.
 Checked 2026-11-18 against the pinned versions, with every claim read in the
 owning source.
 

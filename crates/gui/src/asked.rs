@@ -3,7 +3,7 @@
 
 use iced::widget::{button, column, mouse_area, radio, row, text, text_input};
 use iced::{Element, Fill};
-use sstack::protocol::{self, Answer, Question};
+use rel::protocol::{self, Answer, Question};
 
 /// Space between the parts of a set of Questions, in logical pixels.
 const SPACING: f32 = 10.0;
@@ -213,7 +213,7 @@ fn pickable<'a, Message: Clone + 'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sstack::protocol::Choice;
+    use rel::protocol::Choice;
 
     fn question(labels: &[&str], recommended: Option<usize>) -> Question {
         Question {

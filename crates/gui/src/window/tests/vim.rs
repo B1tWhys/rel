@@ -3,7 +3,7 @@
 
 use iced::Size;
 use iced::keyboard::Modifiers;
-use sstack::vim::{Draft, VimFailure, VimMode, VimState};
+use rel::vim::{Draft, VimFailure, VimMode, VimState};
 
 use super::empty::{chosen_in_list, launched, summary, told};
 use super::*;

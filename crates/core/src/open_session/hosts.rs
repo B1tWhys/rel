@@ -312,7 +312,7 @@ mod tests {
 
     #[test]
     fn each_project_keeps_its_hosts_in_the_data_directory() {
-        let data = Path::new("/data/sstack");
+        let data = Path::new("/data/rel");
 
         let one = approved_hosts_path(data, Path::new("/code/one"));
         let two = approved_hosts_path(data, Path::new("/code/two"));

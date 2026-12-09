@@ -2,9 +2,9 @@
 
 This file covers what changes when the document is a Skill. Everything else about writing one is in `SKILL.md`.
 
-Skills in this project run on Claude Code and on sstack, so write for what both support.
+Skills in this project run on Claude Code and on rel, so write for what both support.
 
-## What sstack does with a Skill
+## What rel does with a Skill
 
 - It reads `name`, `description` and `disable-model-invocation` from the header and ignores every other field.
 - It lists every Skill the model may load in the system prompt of every Session, so each of those descriptions is permanent context load. A Skill that sets `disable-model-invocation: true` stays out of the listing. The listing is capped at about 1% of the context window, and past the cap the person's Skills lose their descriptions first, which makes the model less likely to reach for them.
@@ -15,7 +15,7 @@ Skills in this project run on Claude Code and on sstack, so write for what both 
 
 A Skill the model should reach on its own needs a model-facing `description` carrying its trigger branches. The pointer rules in `SKILL.md` apply in full.
 
-A Skill that only a person runs sets `disable-model-invocation: true`. Both sstack and Claude Code then leave it out of the listing, so it costs no context load, and its `description` becomes a one-line summary for the person. No other Skill can reach it.
+A Skill that only a person runs sets `disable-model-invocation: true`. Both rel and Claude Code then leave it out of the listing, so it costs no context load, and its `description` becomes a one-line summary for the person. No other Skill can reach it.
 
 Reference that several Skills share can live in its own Skill or in a plain file that each one points at. `writing-docs` points at `writing-prose` this way.
 

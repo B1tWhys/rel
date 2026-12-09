@@ -1,11 +1,11 @@
 [package]
-name = "sstack-gui"
+name = "rel-gui"
 version.workspace = true
 edition.workspace = true
 
 # The library has the docs, as a binary with the same name would overwrite them.
 [[bin]]
-name = "sstack-gui"
+name = "rel-gui"
 path = "src/main.rs"
 doc = false
 
@@ -23,8 +23,8 @@ lucide-icons = { version = "1", features = ["iced"] }
 opener = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sstack = { path = "../core", default-features = false }
-sstack-tools = { path = "../tools" }
+rel = { path = "../core", default-features = false }
+rel-tools = { path = "../tools" }
 tempfile = "3"
 tokio = { version = "1", features = ["rt"] }
 

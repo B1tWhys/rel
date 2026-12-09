@@ -1,6 +1,6 @@
-//! The terminal front end of sstack, run interactively or for a single prompt.
+//! The terminal front end of rel, run interactively or for a single prompt.
 //!
-//! Sessions, Providers, tools and the agent loop are in [`sstack`].
+//! Sessions, Providers, tools and the agent loop are in [`rel`].
 
 mod describe;
 mod headless;
@@ -12,13 +12,13 @@ use std::process::ExitCode;
 
 use anyhow::Result;
 use clap::Parser;
-use sstack::open_session::LATEST;
-use sstack::running_harness::{self, Binary};
-use sstack::session;
+use rel::open_session::LATEST;
+use rel::running_harness::{self, Binary};
+use rel::session;
 
 /// A coding agent that improves itself.
 #[derive(Debug, Parser)]
-#[command(name = "sstack")]
+#[command(name = "rel")]
 struct Args {
     /// Run one prompt without interaction. Shell commands are denied.
     #[arg(short, long)]
@@ -46,7 +46,7 @@ struct Args {
 /// The binary a Rebuild builds and relaunches into, which is this one.
 const HARNESS: Binary = Binary {
     package: env!("CARGO_PKG_NAME"),
-    name: "sstack",
+    name: "rel",
 };
 
 impl Args {
@@ -115,7 +115,7 @@ fn args_without(args: impl Iterator<Item = String>, flag: &str) -> Vec<String> {
     args.filter(|argument| argument != flag).collect()
 }
 
-/// Runs sstack with the process's arguments and reports how it went.
+/// Runs rel with the process's arguments and reports how it went.
 ///
 /// # Panics
 ///
@@ -140,7 +140,7 @@ mod tests {
 
     /// Parses `cli` as if it followed the program name on the command line.
     pub fn args(cli: &[&str]) -> Args {
-        Args::parse_from(std::iter::once("sstack").chain(cli.iter().copied()))
+        Args::parse_from(std::iter::once("rel").chain(cli.iter().copied()))
     }
 
     #[test]
@@ -184,9 +184,9 @@ mod tests {
         };
         let outcome = rebuild_with(
             plan,
-            |_source| async { Ok(PathBuf::from("/built/sstack")) },
+            |_source| async { Ok(PathBuf::from("/built/rel")) },
             |binary, relaunch| {
-                assert_eq!(binary, Path::new("/built/sstack"));
+                assert_eq!(binary, Path::new("/built/rel"));
                 assert_eq!(relaunch, ["--resume"]);
                 std::io::Error::new(std::io::ErrorKind::NotFound, "exec failed")
             },
@@ -195,7 +195,7 @@ mod tests {
 
         let failure = outcome.unwrap_err().to_string();
         assert!(
-            failure.contains("could not relaunch into /built/sstack"),
+            failure.contains("could not relaunch into /built/rel"),
             "{failure}"
         );
         assert!(failure.contains("exec failed"), "{failure}");

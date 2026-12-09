@@ -10,11 +10,11 @@ use async_trait::async_trait;
 use tokio::process::Command;
 
 /// The label every Sandbox's container carries, holding its Session's id.
-pub(super) const SESSION_LABEL: &str = "sstack.session";
+pub(super) const SESSION_LABEL: &str = "rel.session";
 /// The label holding the process id of the Harness that started the container.
-pub(super) const HARNESS_LABEL: &str = "sstack.harness-pid";
+pub(super) const HARNESS_LABEL: &str = "rel.harness-pid";
 /// The label holding the tag of the image the container was started from.
-pub(super) const IMAGE_LABEL: &str = "sstack.image";
+pub(super) const IMAGE_LABEL: &str = "rel.image";
 
 /// How long a runtime may take to say whether it works before it counts as missing.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -126,7 +126,7 @@ pub struct ReadOnly {
 /// expects, so its contents survive the container.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CacheVolume {
-    /// The volume's name in the runtime, such as `sstack-cargo-abc123`.
+    /// The volume's name in the runtime, such as `rel-cargo-abc123`.
     pub name: String,
     /// Where the container sees it.
     pub mount: PathBuf,
@@ -191,8 +191,8 @@ fn succeeded(output: &Output) -> Result<String, RuntimeError> {
 /// understand.
 const INSPECT_FORMAT: &str = concat!(
     "{{.State.Running}}\n",
-    "{{index .Config.Labels \"sstack.image\"}}\n",
-    "{{index .Config.Labels \"sstack.harness-pid\"}}"
+    "{{index .Config.Labels \"rel.image\"}}\n",
+    "{{index .Config.Labels \"rel.harness-pid\"}}"
 );
 
 /// Reads the answer to an `inspect` that used [`INSPECT_FORMAT`].
@@ -355,22 +355,22 @@ mod tests {
 
     fn spec() -> ContainerSpec {
         ContainerSpec {
-            name: "sstack-7".into(),
-            image: "sstack-sandbox:abc".into(),
+            name: "rel-7".into(),
+            image: "rel-sandbox:abc".into(),
             workspace: "/w".into(),
             masks: vec![
                 Mask::File("/w/.git".into()),
-                Mask::Directory("/w/.sstack".into()),
+                Mask::Directory("/w/.rel".into()),
             ],
             read_only: vec![ReadOnly {
                 host: "/h/.cargo/registry".into(),
                 container: "/cargo/registry".into(),
             }],
             cache_volume: Some(CacheVolume {
-                name: "sstack-cargo-abc123".into(),
+                name: "rel-cargo-abc123".into(),
                 mount: "/sccache".into(),
             }),
-            labels: vec![("sstack.session".into(), "7".into())],
+            labels: vec![("rel.session".into(), "7".into())],
             user: (501, 20),
         }
     }
@@ -378,19 +378,19 @@ mod tests {
     #[test]
     fn a_container_has_no_network_and_sees_the_workspace_at_its_own_path() {
         let args = start_args("docker", &spec()).join(" ");
-        assert!(args.starts_with("run --detach --name sstack-7 --network none"));
+        assert!(args.starts_with("run --detach --name rel-7 --network none"));
         assert!(args.contains("--volume /w:/w"));
-        assert!(args.contains("--workdir /w sstack-sandbox:abc bash -c"));
+        assert!(args.contains("--workdir /w rel-sandbox:abc bash -c"));
     }
 
     #[test]
     fn protected_paths_are_covered_by_empty_read_only_mounts() {
         let args = start_args("docker", &spec()).join(" ");
         assert!(args.contains("--volume /dev/null:/w/.git:ro"));
-        assert!(args.contains("--tmpfs /w/.sstack:ro "));
-        assert!(args.contains("--label sstack.session=7"));
+        assert!(args.contains("--tmpfs /w/.rel:ro "));
+        assert!(args.contains("--label rel.session=7"));
         let podman = start_args("podman", &spec()).join(" ");
-        assert!(podman.contains("--tmpfs /w/.sstack:ro,notmpcopyup"));
+        assert!(podman.contains("--tmpfs /w/.rel:ro,notmpcopyup"));
     }
 
     #[test]
@@ -402,7 +402,7 @@ mod tests {
     #[test]
     fn the_projects_build_cache_volume_is_mounted_read_write() {
         let args = start_args("docker", &spec()).join(" ");
-        assert!(args.contains("--volume sstack-cargo-abc123:/sccache"));
+        assert!(args.contains("--volume rel-cargo-abc123:/sccache"));
     }
 
     #[test]
@@ -416,18 +416,18 @@ mod tests {
     #[test]
     fn a_command_runs_in_the_named_container_as_given() {
         let command = ["bash".to_owned(), "-c".to_owned(), "ls; pwd".to_owned()];
-        let args = exec_args("sstack-7", &command);
-        assert_eq!(args, ["exec", "sstack-7", "bash", "-c", "ls; pwd"]);
+        let args = exec_args("rel-7", &command);
+        assert_eq!(args, ["exec", "rel-7", "bash", "-c", "ls; pwd"]);
     }
 
     #[test]
     fn inspection_reads_state_and_labels() {
-        let inspected = parse_inspected("true\nsstack-sandbox:abc\n42\n");
+        let inspected = parse_inspected("true\nrel-sandbox:abc\n42\n");
         assert_eq!(
             inspected,
             Inspected {
                 running: true,
-                image: "sstack-sandbox:abc".into(),
+                image: "rel-sandbox:abc".into(),
                 harness: Some(42),
             }
         );

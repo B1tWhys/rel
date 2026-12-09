@@ -7,7 +7,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::text::{Line, Text};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
-use sstack::protocol::{self, Answer, Question, QuestionRequest, Response, SessionReport};
+use rel::protocol::{self, Answer, Question, QuestionRequest, Response, SessionReport};
 
 use crate::describe;
 use crate::tui::component::{Component, KeyOutcome};
@@ -269,7 +269,7 @@ mod tests {
     use super::*;
     use crate::tui::test_support::{drawn, key, type_into};
     use insta::assert_snapshot;
-    use sstack::protocol::{Choice, Reply, TurnEnd};
+    use rel::protocol::{Choice, Reply, TurnEnd};
     use tokio::sync::oneshot;
 
     /// What the person answered, or `None` if they declined.
@@ -372,11 +372,11 @@ mod tests {
         press(&mut panel, KeyCode::Enter);
         assert!(answered.try_recv().is_err());
 
-        type_into(&mut panel, "sstack");
+        type_into(&mut panel, "rel");
         press(&mut panel, KeyCode::Enter);
         assert_eq!(
             answered.try_recv(),
-            Ok(Response::Answered(vec![Answer::Own("sstack".into())]))
+            Ok(Response::Answered(vec![Answer::Own("rel".into())]))
         );
     }
 
@@ -449,7 +449,7 @@ mod tests {
     fn own_words_show_with_a_cursor_while_typed() {
         let mut panel = Questions::default();
         let _answered = ask(&mut panel, vec![question("Name", &["a"], None)]);
-        type_into(&mut panel, "sstack");
+        type_into(&mut panel, "rel");
         let shown = drawn(60, 10, |frame| panel.render(frame, frame.area()));
         assert_snapshot!(shown.backend());
     }

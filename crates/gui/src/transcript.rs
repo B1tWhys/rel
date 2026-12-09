@@ -15,8 +15,8 @@ use iced::alignment::Vertical;
 use iced::widget::{Space, Text, button, column, container, hover, row, text};
 use iced::{Element, Fill, Font};
 use lucide_icons::Icon;
+use rel::protocol::{AgentEvent, Question, Replayed, SessionReport, ToolCallSummary, TurnEnd};
 use serde_json::Value;
-use sstack::protocol::{AgentEvent, Question, Replayed, SessionReport, ToolCallSummary, TurnEnd};
 
 use crate::asked::{Asked, Asking, Controls};
 use crate::hint::hint;
@@ -868,15 +868,15 @@ fn turn_end_text(end: TurnEnd) -> Option<&'static str> {
         TurnEnd::Truncated => Some("the reply stopped at the model's output limit"),
         TurnEnd::Refused => Some("the model declined this request"),
         TurnEnd::Cancelled => Some("the Turn was cancelled"),
-        TurnEnd::Paused => Some("the Turn paused until sstack runs again"),
+        TurnEnd::Paused => Some("the Turn paused until rel runs again"),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use sstack::agent::replay;
-    use sstack::protocol::AgentEvent;
-    use sstack::session::{AssistantEntry, Entry};
+    use rel::agent::replay;
+    use rel::protocol::AgentEvent;
+    use rel::session::{AssistantEntry, Entry};
 
     use super::*;
     use crate::test_support::{bash_call, reply};

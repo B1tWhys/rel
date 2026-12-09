@@ -6,8 +6,8 @@ use std::sync::Arc;
 use iced::widget::text_editor::{self, Cursor, Position};
 use iced::widget::{Id, text_editor as editor};
 use iced::{Element, Size, Subscription};
-use sstack::commands::Suggestion;
-use sstack::vim::{Draft, VimEvent, VimFailure};
+use rel::commands::Suggestion;
+use rel::vim::{Draft, VimEvent, VimFailure};
 
 use super::Message;
 use super::keys::prompt_binding;
@@ -252,7 +252,7 @@ fn byte_offset(text: &str, position: Position) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use sstack::vim::VimFailure;
+    use rel::vim::VimFailure;
 
     use super::*;
 

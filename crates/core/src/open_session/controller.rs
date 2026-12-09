@@ -683,7 +683,7 @@ mod tests {
             .submit("/rebuild");
         assert_eq!(asked, Some(Outcome::StartBuild(Checkout::Main)));
 
-        let binary = PathBuf::from("/bin/sstack");
+        let binary = PathBuf::from("/bin/rel");
         let built = harness.build_finished(Some(binary.clone()), &mut session);
         assert_eq!(built, Some(Outcome::Exit(Exit::Rebuild(binary))));
     }
@@ -738,7 +738,7 @@ mod tests {
             .report(&ended(TurnEnd::PutOff));
         assert_eq!(parked, None);
         assert_eq!(session.state(), SessionState::Parked);
-        let binary = PathBuf::from("/bin/sstack");
+        let binary = PathBuf::from("/bin/rel");
         let built = harness.build_finished(Some(binary.clone()), &mut session);
         assert_eq!(built, Some(Outcome::Exit(Exit::Rebuild(binary))));
     }

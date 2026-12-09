@@ -1,5 +1,5 @@
 //! The tools the model can use to work on a project, each an adapter on the port in
-//! [`sstack::tools`]. A tool module uses only what this crate's root shares, never another tool.
+//! [`rel::tools`]. A tool module uses only what this crate's root shares, never another tool.
 
 /// The tool that puts Questions to the person.
 mod ask;
@@ -30,7 +30,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use project::Project;
-use sstack::tools::{Tool, ToolContext, ToolError, ToolFactory, Workspace};
+use rel::tools::{Tool, ToolContext, ToolError, ToolFactory, Workspace};
 
 /// Parses a tool's JSON input into its input type.
 fn parse_input<T: DeserializeOwned>(input: Value) -> Result<T, ToolError> {
@@ -143,13 +143,13 @@ pub(crate) mod test_support {
     use std::path::Path;
     use std::sync::{Arc, Mutex};
 
-    use sstack::protocol::ReportSender;
-    pub use sstack::tools::test_support::{AllowAll, DeferAll};
-    use sstack::tools::{
+    use rel::protocol::ReportSender;
+    pub use rel::tools::test_support::{AllowAll, DeferAll};
+    use rel::tools::{
         Approver, Secrets, SessionInfo, ToolBox, ToolContext, ToolFactory, Workspace,
     };
-    use sstack::workspace::Sandbox;
-    pub use sstack::workspace::test_support::git;
+    use rel::workspace::Sandbox;
+    pub use rel::workspace::test_support::git;
 
     use super::project::Project;
 
@@ -173,7 +173,7 @@ pub(crate) mod test_support {
         ToolContext {
             workspace: Some(Workspace::new(root.to_owned(), disabled())),
             approver,
-            host_approver: Arc::new(sstack::tools::DenyAll),
+            host_approver: Arc::new(rel::tools::DenyAll),
             asker: None,
             reports: ReportSender::new(|_| {}),
             skills: vec![],
@@ -206,11 +206,11 @@ mod tests {
 
     use super::test_support::{DeferAll, context, git_project, toolbox};
     use super::*;
-    use sstack::commands::{Scope, Skill};
-    use sstack::connection::Effort;
-    use sstack::protocol::{Question, Response};
-    use sstack::session::ToolCall;
-    use sstack::tools::{Asker, Deferred, DenyAll, Secrets, ToolBox};
+    use rel::commands::{Scope, Skill};
+    use rel::connection::Effort;
+    use rel::protocol::{Question, Response};
+    use rel::session::ToolCall;
+    use rel::tools::{Asker, Deferred, DenyAll, Secrets, ToolBox};
 
     /// Returns a call to `name` with `input`.
     fn call(name: &str, input: Value) -> ToolCall {

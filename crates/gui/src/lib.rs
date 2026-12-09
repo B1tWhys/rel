@@ -1,6 +1,6 @@
-//! The windowed front end of sstack, which opens the Sessions of one project in one window.
+//! The windowed front end of rel, which opens the Sessions of one project in one window.
 //!
-//! Sessions, Providers, tools and the agent loop are in [`sstack`]. The window turns what the
+//! Sessions, Providers, tools and the agent loop are in [`rel`]. The window turns what the
 //! person does into calls on core and draws what core reports about the Session.
 
 mod asked;
@@ -25,19 +25,19 @@ use anyhow::{Result, anyhow, bail};
 use clap::Parser;
 use iced::futures::future::{BoxFuture, FutureExt};
 use iced::{Application, Program, Task};
-use reports::Reports;
-use sstack::commands::Skill;
-use sstack::open_session::{
+use rel::commands::Skill;
+use rel::open_session::{
     AskedConnection, LATEST, Start, installed_skills, listed_sessions, load_settings,
     main_checkout, prepare, resuming, session_store, starting_scratch_session,
 };
-use sstack::open_session::{ReportingApprover, ReportingAsker};
-use sstack::running_harness::{self, Binary};
-use sstack::session::SessionStore;
-use sstack::tools::Asker;
-use sstack::workspace::{Checkout, Containers};
-use sstack::{session, workspace};
-use sstack_tools::Standard;
+use rel::open_session::{ReportingApprover, ReportingAsker};
+use rel::running_harness::{self, Binary};
+use rel::session::SessionStore;
+use rel::tools::Asker;
+use rel::workspace::{Checkout, Containers};
+use rel::{session, workspace};
+use rel_tools::Standard;
+use reports::Reports;
 use window::{LayoutFile, Message, Opened, Ready, Sessions, StartingConnections, Window};
 
 // The flags match the TUI's, except `--prompt`, but are defined apart from the CLI's, because
@@ -45,7 +45,7 @@ use window::{LayoutFile, Message, Opened, Ready, Sessions, StartingConnections, 
 
 /// A coding agent that improves itself, worked with in a window.
 #[derive(Debug, Parser)]
-#[command(name = "sstack-gui")]
+#[command(name = "rel-gui")]
 struct Args {
     /// Connection to run on, instead of the one the resumed Session last ran on or the default
     /// in settings. Sessions started in this run from a new Empty Session View use it too, and
@@ -67,7 +67,7 @@ struct Args {
 }
 
 impl Args {
-    /// Returns the arguments that bring a rebuilt `sstack-gui` back to the Session stored at
+    /// Returns the arguments that bring a rebuilt `rel-gui` back to the Session stored at
     /// `session`, with the same model as this run. Each Session keeps its own Connection, so the
     /// Connection this run was asked for is not passed on.
     ///
@@ -85,7 +85,7 @@ impl Args {
 /// The binary a Rebuild builds and relaunches into, which is this one.
 const HARNESS: Binary = Binary {
     package: env!("CARGO_PKG_NAME"),
-    name: "sstack-gui",
+    name: "rel-gui",
 };
 
 /// Runs the GUI with the process's arguments until its window closes, and reports how it went.
@@ -95,7 +95,7 @@ pub fn run_from_command_line() -> ExitCode {
 
 /// Opens a window on the project of the current directory, in the Layout saved there, showing
 /// the Session the arguments ask for, which stays open until the person closes it, quits or
-/// rebuilds. After a Rebuild, the process becomes the new `sstack-gui` on the Session that was
+/// rebuilds. After a Rebuild, the process becomes the new `rel-gui` on the Session that was
 /// on screen and the Layout the window saved as it closed, once iced has torn down the window.
 ///
 /// A first Session that cannot be opened fails here, before any window appears, so the person
@@ -110,7 +110,7 @@ static REBUILD: Mutex<Option<RebuildAction>> = Mutex::new(None);
 
 /// Opens a window on the project of the current directory, in the Layout saved there, showing
 /// the Session the arguments ask for, which stays open until the person closes it, quits or
-/// rebuilds. After a Rebuild, the process becomes the new `sstack-gui` on the Session that was
+/// rebuilds. After a Rebuild, the process becomes the new `rel-gui` on the Session that was
 /// on screen and the Layout the window saved as it closed, once iced has torn down the window.
 ///
 /// A first Session that cannot be opened fails here, before any window appears, so the person
@@ -254,7 +254,7 @@ struct LiveSessions {
     vim: bool,
     /// The main checkout of the project.
     main: PathBuf,
-    /// The directory the person started `sstack-gui` in, inside the project.
+    /// The directory the person started `rel-gui` in, inside the project.
     started_in: PathBuf,
     /// Where the run's Sessions are stored, which routes each id to the directory that holds it.
     store: SessionStore,
@@ -373,7 +373,7 @@ fn put_away(main: &Path, store: &SessionStore, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Builds `sstack-gui` from the checkout of the Harness Source at `source` for a Rebuild, ending
+/// Builds `rel-gui` from the checkout of the Harness Source at `source` for a Rebuild, ending
 /// in where the new binary is or in why the build failed.
 fn build_harness(source: PathBuf) -> BoxFuture<'static, Result<PathBuf, String>> {
     running_harness::build_harness(HARNESS, source).boxed()
@@ -481,7 +481,7 @@ mod tests {
 
     /// Parses `cli` as if it followed the program name on the command line.
     fn args(cli: &[&str]) -> Args {
-        Args::parse_from(std::iter::once("sstack-gui").chain(cli.iter().copied()))
+        Args::parse_from(std::iter::once("rel-gui").chain(cli.iter().copied()))
     }
 
     /// Returns Sessions of a project whose main checkout is `main`, keeping Scratch Sessions in
@@ -611,9 +611,9 @@ mod tests {
         };
         let outcome = rebuild_with(
             plan,
-            |_source| Ok(PathBuf::from("/built/sstack-gui")),
+            |_source| Ok(PathBuf::from("/built/rel-gui")),
             |binary, relaunch| {
-                assert_eq!(binary, Path::new("/built/sstack-gui"));
+                assert_eq!(binary, Path::new("/built/rel-gui"));
                 assert_eq!(relaunch, ["--resume"]);
                 std::io::Error::new(std::io::ErrorKind::NotFound, "exec failed")
             },
@@ -621,7 +621,7 @@ mod tests {
 
         let failure = outcome.unwrap_err().to_string();
         assert!(
-            failure.contains("could not relaunch into /built/sstack-gui"),
+            failure.contains("could not relaunch into /built/rel-gui"),
             "{failure}"
         );
         assert!(failure.contains("exec failed"), "{failure}");

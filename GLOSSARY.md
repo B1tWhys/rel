@@ -1,8 +1,14 @@
-# sstack
+# rel
 
 A native agent harness that starts minimal and is improved by using it to work on itself.
 
 ## Language
+
+### Project
+
+**rel**:
+The name of this project, its crates and its binaries. The project was called sstack until December 2026, so older commit messages, branches and Sessions say sstack. Never use sstack as a name for anything new.
+_Avoid_: sstack
 
 ### Conversation
 
@@ -131,7 +137,7 @@ The Panel Type that shows one file from the Session on screen's Workspace, as a 
 _Avoid_: Code viewer, file viewer
 
 **Build Info**:
-The Panel Type that shows which build of sstack is running and where it was built from.
+The Panel Type that shows which build of rel is running and where it was built from.
 _Avoid_: About panel, version panel
 
 ### Tools

@@ -6,8 +6,8 @@ use crossterm::cursor::SetCursorStyle;
 use crossterm::event::KeyEvent;
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use sstack::commands::Suggestion;
-use sstack::vim::{Draft, VimEvent};
+use rel::commands::Suggestion;
+use rel::vim::{Draft, VimEvent};
 
 use super::prompt::Prompt;
 use super::vim_prompt::VimPrompt;

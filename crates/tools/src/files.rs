@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::parse_input;
 use super::project::Project;
-use sstack::connection::ToolSpec;
-use sstack::tools::{Tool, ToolError};
+use rel::connection::ToolSpec;
+use rel::tools::{Tool, ToolError};
 
 /// The most lines `read` returns unless asked for fewer or more.
 const DEFAULT_LINE_LIMIT: usize = 2000;

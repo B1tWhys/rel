@@ -22,9 +22,9 @@ use std::sync::Arc;
 
 use iced::widget::{Column, column, opaque, space, stack, text, text_editor};
 use iced::{Element, Fill, Task};
-use sstack::commands::{self, Command, Suggestion, parse_command};
-use sstack::open_session::{Place, Refusal, Start, skill_prompt};
-use sstack::vim::VimEvent;
+use rel::commands::{self, Command, Suggestion, parse_command};
+use rel::open_session::{Place, Refusal, Start, skill_prompt};
+use rel::vim::VimEvent;
 
 use super::content::{Content, Part, Unstarted};
 use super::input::{Input, lost_words};

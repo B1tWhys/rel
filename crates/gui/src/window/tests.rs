@@ -7,16 +7,16 @@ use iced::futures::{Stream, StreamExt};
 use iced::keyboard::{self, Key, key::Named};
 use iced::mouse::{self, ScrollDelta};
 use iced_test::{Simulator, runtime, simulator};
-use serde_json::json;
-use sstack::connection::scripted::{Scripted, ScriptedProvider};
-use sstack::connection::{Config, Connections, SecretStore};
-use sstack::open_session::SessionState;
-use sstack::protocol::{
+use rel::connection::scripted::{Scripted, ScriptedProvider};
+use rel::connection::{Config, Connections, SecretStore};
+use rel::open_session::SessionState;
+use rel::protocol::{
     AgentEvent, ApprovalRequest, HostAnswer, HostApprovalRequest, Reply, ToolCallSummary, TurnEnd,
     Verdict,
 };
-use sstack::session::{Entry, Naming, StopReason, ToolCall};
-use sstack::vim::{VimEvent, VimMode, VimState};
+use rel::session::{Entry, Naming, StopReason, ToolCall};
+use rel::vim::{VimEvent, VimMode, VimState};
+use serde_json::json;
 use tempfile::TempDir;
 use tokio::sync::oneshot;
 
@@ -234,7 +234,7 @@ async fn retry_does_nothing_until_a_prompt_has_been_sent() {
 }
 
 /// Where a test build leaves the new binary.
-const NEW_BINARY: &str = "/new/sstack-gui";
+const NEW_BINARY: &str = "/new/rel-gui";
 
 /// A build that works at once without running cargo, for tests that need a Rebuild's build to
 /// finish by itself.
@@ -245,7 +245,7 @@ fn built_at_once(_source: PathBuf) -> BoxFuture<'static, Result<PathBuf, String>
 /// A build that works at once without running cargo, leaving the new binary in the checkout it
 /// was given, for tests that check which checkout a Rebuild builds.
 fn built_in_source(mut source: PathBuf) -> BoxFuture<'static, Result<PathBuf, String>> {
-    source.push("sstack-gui");
+    source.push("rel-gui");
     future::ready(Ok(source)).boxed()
 }
 
@@ -297,7 +297,7 @@ async fn a_rebuild_of_the_worktree_builds_and_relaunches_into_the_sessions_workt
     let [Message::Built(Ok(binary))] = built.as_slice() else {
         panic!("the build should finish: {built:?}");
     };
-    assert_eq!(binary, &worktree.join("sstack-gui"));
+    assert_eq!(binary, &worktree.join("rel-gui"));
     let _ = window.update(Message::Built(Ok(binary.clone())));
     assert_eq!(relaunched(&window), Some(binary));
 }
@@ -333,7 +333,7 @@ fn shown(window: &Window) -> String {
 /// whose model gives the `script`ed responses in order. The copy is in a directory of its own, so
 /// the old window need not let go of the Session first.
 fn relaunched_from(dir: &Path, script: Vec<Scripted>) -> (TempDir, Window) {
-    let entries = sstack::session::lock_free_read(&path_of(dir, "1")).unwrap();
+    let entries = rel::session::lock_free_read(&path_of(dir, "1")).unwrap();
     let copy = TempDir::new().unwrap();
     let window = Window::open(readied(copy.path(), script, &entries));
     (copy, window)
@@ -459,7 +459,7 @@ async fn a_build_that_ends_after_it_was_stopped_changes_nothing() {
 }
 
 /// What the window says while a Rebuild's build runs.
-const BUILDING: &str = "Building sstack-gui for a Rebuild, which relaunches into this Session \
+const BUILDING: &str = "Building rel-gui for a Rebuild, which relaunches into this Session \
                         once built and once no Turn is running. Anything waiting for your answer \
                         comes back as it was after the relaunch. Interrupt to back out, or close \
                         the window to quit instead.";
@@ -502,7 +502,7 @@ async fn pressing_rebuild_starts_a_worktree_rebuild_and_pressing_it_again_does_n
     let [Message::Built(Ok(binary))] = built.as_slice() else {
         panic!("the build should finish: {built:?}");
     };
-    assert_eq!(binary, &worktree.join("sstack-gui"));
+    assert_eq!(binary, &worktree.join("rel-gui"));
     assert!(window.harness.phase().is_rebuilding());
     let mut ui = simulator(window.view());
     let _ = ui.click("Rebuild worktree").unwrap();
@@ -524,7 +524,7 @@ async fn pressing_rebuild_main_starts_a_main_checkout_rebuild() {
     let [Message::Built(Ok(binary))] = built.as_slice() else {
         panic!("the build should finish: {built:?}");
     };
-    assert_eq!(binary, &dir.path().join("sstack-gui"));
+    assert_eq!(binary, &dir.path().join("rel-gui"));
     assert!(window.harness.phase().is_rebuilding());
 }
 
@@ -542,7 +542,7 @@ async fn quitting_during_a_turn_waits_for_it_to_reach_the_end_of_its_step() {
     let _ = send(&mut window, "go");
 
     assert_eq!(send(&mut window, "/quit").units(), 0);
-    let refused = notice("sstack is quitting, so nothing new can start");
+    let refused = notice("rel is quitting, so nothing new can start");
     let _ = send(&mut window, "more");
     assert_eq!(blocks(&window).last(), Some(&refused));
 
@@ -562,7 +562,7 @@ async fn opening_tells_the_person_about_the_setup_and_names_the_window() {
                    not think to load those Skills";
     let notices = [notice("working in the main checkout"), notice(warning)];
     assert_eq!(blocks(&window), notices);
-    assert_eq!(window.title(), "sstack");
+    assert_eq!(window.title(), "rel");
 }
 
 /// Opens a window on a new Session whose model replies "ok", and whose Session Name is made by a
@@ -594,10 +594,10 @@ async fn the_window_is_titled_after_the_session_name_once_it_is_made() {
     let (_dir, mut window) = naming_window(Ok(reply("Say hello")));
 
     let _ = send(&mut window, "hello\nthere");
-    assert_eq!(window.title(), "sstack");
+    assert_eq!(window.title(), "rel");
     until_named(&mut window).await;
 
-    assert_eq!(window.title(), "Say hello - sstack");
+    assert_eq!(window.title(), "Say hello - rel");
 }
 
 #[tokio::test]
@@ -607,7 +607,7 @@ async fn the_window_is_titled_after_the_first_line_if_no_name_is_made() {
     let _ = send(&mut window, "hello\nthere");
     until_named(&mut window).await;
 
-    assert_eq!(window.title(), "hello - sstack");
+    assert_eq!(window.title(), "hello - rel");
 }
 
 #[tokio::test]
@@ -621,7 +621,7 @@ async fn opening_carries_on_a_parked_turn() {
     let _ = until_turn_ends(&mut window).await;
     let carried = [
         Block::Prompt("go".into()),
-        notice("the Turn paused until sstack runs again"),
+        notice("the Turn paused until rel runs again"),
         Block::Reply("carried on".into()),
     ];
     assert_eq!(blocks(&window), carried);
@@ -633,7 +633,7 @@ fn every_refusal_is_worded() {
         (Refusal::Busy, "a Turn is already running in this Session"),
         (
             Refusal::Draining,
-            "sstack is quitting, so nothing new can start",
+            "rel is quitting, so nothing new can start",
         ),
         (
             Refusal::OthersWorking,
@@ -1684,7 +1684,7 @@ async fn questioned() -> (
 
 /// Returns the output the model got from the Session's one tool call, and whether it failed.
 fn tool_result(dir: &Path) -> Option<(String, bool)> {
-    let entries = sstack::session::lock_free_read(&path_of(dir, "1")).unwrap();
+    let entries = rel::session::lock_free_read(&path_of(dir, "1")).unwrap();
     entries.into_iter().find_map(|entry| match entry {
         Entry::ToolResult {
             output, is_error, ..

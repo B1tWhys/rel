@@ -1,8 +1,8 @@
 //! The messages that drive the interactive harness.
 
 use crossterm::event::KeyEvent;
-use sstack::protocol::{ReportSender, SessionReport};
-use sstack::vim::VimEvent;
+use rel::protocol::{ReportSender, SessionReport};
+use rel::vim::VimEvent;
 use tokio::sync::mpsc;
 
 /// The channel any task uses to tell the [`App`](crate::tui::app::App) that something happened.

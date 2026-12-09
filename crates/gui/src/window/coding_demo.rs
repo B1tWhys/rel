@@ -9,7 +9,7 @@ use iced::widget::{
     Column, column, opaque, rich_text, row, scrollable, span, stack, text, text_input,
 };
 use iced::{Color, Element, Fill, Font};
-use sstack::protocol::{CodeLine, SpanKind};
+use rel::protocol::{CodeLine, SpanKind};
 
 use super::content::{Demo, Shown};
 use super::menu::{self, Menu};
@@ -111,7 +111,7 @@ fn number(number: usize) -> Element<'static, Message> {
 #[cfg(test)]
 mod tests {
     use iced::{Point, mouse};
-    use sstack::protocol::CodeSpan;
+    use rel::protocol::CodeSpan;
 
     use super::super::menu::MenuEvent;
     use super::*;

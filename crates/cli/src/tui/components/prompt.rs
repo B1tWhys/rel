@@ -7,8 +7,8 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
-use sstack::commands::Suggestion;
-use sstack::vim::Draft;
+use rel::commands::Suggestion;
+use rel::vim::Draft;
 
 use super::suggestions::{Choice, SuggestionList};
 use super::wrap::{BORDER, GUTTER, gutter, normalize_newlines, to_u16, wrap};

@@ -20,7 +20,7 @@ const BOOTSTRAP: &str = include_str!("bootstrap.lua");
 /// The command that goes to Normal mode whatever was half-typed, then hands over the text. It
 /// travels with the keys so that it lands after them, and cancelling frees nvim if it was waiting
 /// on a key.
-const SUBMIT_KEYS: &str = "<Esc><Cmd>lua sstack_submit()<CR>";
+const SUBMIT_KEYS: &str = "<Esc><Cmd>lua rel_submit()<CR>";
 
 /// Why one nvim stopped being used.
 enum Ended {
@@ -159,7 +159,7 @@ async fn forward(nvim: &mut Connection, command: Command) -> io::Result<()> {
         }
         Command::Replace(draft) => {
             let params = vec![
-                Value::from("sstack_replace(...)"),
+                Value::from("rel_replace(...)"),
                 Value::from(vec![Value::from(draft.text), Value::from(draft.cursor)]),
             ];
             nvim.notify("nvim_exec_lua", params).await

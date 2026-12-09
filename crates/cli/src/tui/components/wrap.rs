@@ -1,7 +1,7 @@
 //! The layout of text being typed, so that every way of typing looks the same.
 
 use ratatui::text::{Line, Span};
-use sstack::vim::layout::wrap_to;
+use rel::vim::layout::wrap_to;
 
 use crate::tui::theme;
 

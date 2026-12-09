@@ -6,7 +6,7 @@ expression: shown.backend()
 "         │Which Name?                             │         "
 "         │                                        │         "
 "         │  1. a                                  │         "
-"         │> 2. Own answer: sstack_                │         "
+"         │> 2. Own answer: rel_                   │         "
 "         │                                        │         "
 "         │Up/Down choose, Enter confirms,         │         "
 "         │Shift-Tab goes back, Esc answers in the │         "
