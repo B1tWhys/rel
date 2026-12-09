@@ -267,10 +267,12 @@ impl Tool for Land {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "land".into(),
-            description: "Move this Session's commits onto the main branch: rebases them, reruns \
-                          the project's checks, then fast-forwards. Never pushes. The user \
-                          approves each landing. After a successful landing, asks whether to \
-                          archive the Session once the Turn ends."
+            description: "Move this Session's commits onto the main branch: rebases them, runs \
+                          all of the project's checks itself on the rebased result (formatting, \
+                          clippy, rustdoc, the test suite, coverage, CRAP scores, and mutation \
+                          testing), then fast-forwards. Never pushes. The user approves each \
+                          landing. After a successful landing, asks whether to archive the \
+                          Session once the Turn ends."
                 .into(),
             input_schema: json!({"type": "object", "properties": {}}),
         }
