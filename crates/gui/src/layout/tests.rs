@@ -671,7 +671,7 @@ fn focused_room(layout: &Layout<char>) -> Option<[f32; 4]> {
 #[test]
 fn a_focused_content_panel_fills_the_room_it_is_placed_in() {
     let layout = layout("h[a v[b c*]]");
-    assert_eq!(focused_room(&layout), Some([110.0, 55.0, 100.0, 45.0]));
+    assert_eq!(focused_room(&layout), Some([111.0, 55.0, 99.0, 45.0]));
     assert_eq!(focused_room(&Layout::new()), None);
 }
 
@@ -679,11 +679,11 @@ fn a_focused_content_panel_fills_the_room_it_is_placed_in() {
 fn a_focused_split_panel_fills_the_room_of_the_panels_inside_it() {
     let mut layout = layout("h[a v[b c*]]");
     layout.focus_parent();
-    assert_eq!(focused_room(&layout), Some([110.0, 0.0, 100.0, 100.0]));
+    assert_eq!(focused_room(&layout), Some([111.0, 0.0, 99.0, 100.0]));
     layout.focus_parent();
     assert_eq!(
         focused_room(&layout),
-        Some([110.0, 0.0, 100.0, 100.0]),
+        Some([111.0, 0.0, 99.0, 100.0]),
         "the outermost Panel never takes focus"
     );
 }
@@ -691,10 +691,10 @@ fn a_focused_split_panel_fills_the_room_of_the_panels_inside_it() {
 #[test]
 fn a_focused_tab_panel_fills_the_room_of_its_tab_bar_and_the_tab_on_show() {
     let mut layout = layout("h[a t[b c*]]");
-    assert_eq!(focused_room(&layout), Some([110.0, 30.0, 100.0, 70.0]));
+    assert_eq!(focused_room(&layout), Some([111.0, 30.0, 99.0, 70.0]));
     layout.focus_parent();
     assert_eq!(tree(&layout), "h[a t[b c]*]");
-    assert_eq!(focused_room(&layout), Some([110.0, 0.0, 100.0, 100.0]));
+    assert_eq!(focused_room(&layout), Some([111.0, 0.0, 99.0, 100.0]));
 }
 
 #[test]
@@ -730,9 +730,9 @@ fn panels_of_a_split_share_its_room_with_gaps_between() {
     assert_eq!(
         placed(&layout("h[a v[b c]]"), 210.0),
         [
-            ('a', [0.0, 0.0, 100.0, 100.0]),
-            ('b', [110.0, 0.0, 100.0, 45.0]),
-            ('c', [110.0, 55.0, 100.0, 45.0]),
+            ('a', [0.0, 0.0, 99.0, 100.0]),
+            ('b', [111.0, 0.0, 99.0, 45.0]),
+            ('c', [111.0, 55.0, 99.0, 45.0]),
         ]
     );
     assert_eq!(
@@ -743,6 +743,17 @@ fn panels_of_a_split_share_its_room_with_gaps_between() {
 }
 
 #[test]
+fn a_split_panel_further_down_the_tree_gets_a_wider_gap_beside_it() {
+    let placed = placed(&layout("h[a h[b c]]"), 320.0);
+    let [(_, a), (_, b), (_, c)] = placed[..] else {
+        panic!("three Content Panels should be placed");
+    };
+    let gap = |before: [f32; 4], after: [f32; 4]| after[0] - before[0] - before[2];
+    assert_eq!(gap(a, b), 12.0, "one step down the tree");
+    assert_eq!(gap(b, c), 10.0, "siblings in the nested Split Panel");
+}
+
+#[test]
 fn only_the_tab_on_show_is_placed() {
     let mut layout = layout("h[a t[b c]]");
     let c = showing(&layout, 'c');
@@ -750,8 +761,8 @@ fn only_the_tab_on_show_is_placed() {
     assert_eq!(
         placed(&layout, 210.0),
         [
-            ('a', [0.0, 0.0, 100.0, 100.0]),
-            ('c', [110.0, 30.0, 100.0, 70.0]),
+            ('a', [0.0, 0.0, 99.0, 100.0]),
+            ('c', [111.0, 30.0, 99.0, 70.0]),
         ]
     );
     let letters: Vec<char> = layout
@@ -803,13 +814,13 @@ fn a_tab_panel_inside_a_split_panel_takes_its_bar_from_its_own_share() {
     assert_eq!(
         placed(&layout, 210.0),
         [
-            ('a', [0.0, 0.0, 100.0, 100.0]),
-            ('b', [110.0, 30.0, 100.0, 70.0]),
+            ('a', [0.0, 0.0, 99.0, 100.0]),
+            ('b', [111.0, 30.0, 99.0, 70.0]),
         ]
     );
     assert_eq!(
         bars(&layout, 210.0),
-        [("bc".into(), [110.0, 0.0, 100.0, 20.0])]
+        [("bc".into(), [111.0, 0.0, 99.0, 20.0])]
     );
 }
 
@@ -943,7 +954,7 @@ fn a_panel_keeps_its_share_when_a_split_goes_around_it_and_comes_off_again() {
     layout.set_share(showing(&layout, 'b'), 3.0);
     layout.split(Axis::Vertical);
     let c = layout.open('c', None);
-    assert_eq!(placed(&layout, 410.0)[0], ('a', [0.0, 0.0, 100.0, 100.0]));
+    assert_eq!(placed(&layout, 410.0)[0], ('a', [0.0, 0.0, 99.5, 100.0]));
     layout.close(c);
     assert_eq!(placed(&layout, 410.0)[1], ('b', [110.0, 0.0, 300.0, 100.0]));
 }
@@ -1005,7 +1016,7 @@ fn a_split_panel_inside_another_has_borders_of_its_own() {
         "where the two borders meet, the outer one ends"
     );
     assert_eq!(
-        border(&nested, 210.0, [110.0, 50.0]),
+        border(&nested, 210.0, [111.0, 50.0]),
         Some(('b', 'c', Axis::Vertical)),
         "and the inner one starts"
     );
@@ -1098,7 +1109,7 @@ fn a_border_whose_panels_are_no_longer_siblings_does_not_move() {
     nested.drag(border.unwrap(), euclid::point2(135.0, 50.0));
     assert_eq!(tree(&nested), "h[a v[b d*] c]");
     let widths: Vec<f32> = placed(&nested, 320.0).iter().map(|(_, r)| r[2]).collect();
-    assert_eq!(widths, [100.0, 100.0, 100.0, 100.0]);
+    assert_eq!(widths, [98.666_664, 98.666_664, 98.666_664, 98.666_664]);
 }
 
 #[test]

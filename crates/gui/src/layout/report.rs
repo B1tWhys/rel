@@ -44,8 +44,10 @@ impl ReportRect {
 struct ReportRoom {
     /// The area the Layout filled, in logical pixels.
     area: ReportRect,
-    /// The room left empty between two Panels of a Split Panel, and between a Tab Panel's tab
-    /// bar and the child on show below it, in logical pixels.
+    /// The base room left empty between two neighbouring Panels of a Split Panel, in logical
+    /// pixels: the gap between two Content Panels that share the Split Panel as their parent.
+    /// Content Panels further apart in the tree get a little more room. The same base gap sits
+    /// between a Tab Panel's tab bar and the child on show below it.
     gap: f32,
     /// How tall the tab bar across the top of a Tab Panel is, in logical pixels.
     tab_bar: f32,
