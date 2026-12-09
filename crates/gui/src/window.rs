@@ -59,7 +59,7 @@ use tiles::{OUTLINE_WIDTH, Tiles};
 use crate::asked::Controls;
 use crate::layout::{Border, Layout, LayoutReport, PanelId, Placed, Point, Rect, Room, Saved};
 use crate::reports::Reports;
-use crate::transcript::{CommandAnswer, Handlers};
+use crate::transcript::{ApprovalAnswer, Handlers};
 use crate::vim_prompt::KeyOutcome;
 
 /// The share of the window's width that the Sessions List starts with, where the Session View
@@ -348,7 +348,7 @@ pub enum Message {
     /// Core reported on the Session with this id.
     Report(String, SessionReport),
     /// The person answered the question about a shell command.
-    Answer(CommandAnswer),
+    Answer(ApprovalAnswer),
     /// The person clicked a link in a reply, which leads to this address.
     OpenLink(String),
     /// The person asked to put this text from the transcript on the clipboard.

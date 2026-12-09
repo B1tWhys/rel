@@ -41,7 +41,37 @@ pub trait Asker: Send + Sync {
     async fn ask(&self, questions: Vec<Question>) -> Response;
 }
 
-/// An [`Approver`] that refuses everything, for runs with nobody to ask.
+/// A page the model wants to fetch from a web host, which may need the person's approval.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchRequest {
+    /// The whole URL, shown to the person, since its path and query can carry what the model
+    /// would send.
+    pub url: String,
+    /// The URL's host, which is what an approval covers. It never covers the host's subdomains.
+    pub host: String,
+}
+
+/// What became of a request to fetch from a web host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostVerdict {
+    /// The host is an Approved Host, so the page may be fetched.
+    Allow,
+    /// The page may not be fetched, and the model is told so.
+    Deny,
+    /// Nobody decided, because a Rebuild put the question off. The call that asked runs again,
+    /// asking again, when its Turn carries on.
+    Defer,
+}
+
+/// Someone who decides whether the model may fetch from a web host, remembering the hosts the
+/// person approved so that each is asked about only once.
+#[async_trait]
+pub trait HostApprover: Send + Sync {
+    /// Returns whether the model may fetch `request.url`.
+    async fn approve_host(&self, request: &FetchRequest) -> HostVerdict;
+}
+
+/// An [`Approver`] and [`HostApprover`] that refuses everything, for runs with nobody to ask.
 #[derive(Debug, Default)]
 pub struct DenyAll;
 
@@ -49,6 +79,13 @@ pub struct DenyAll;
 impl Approver for DenyAll {
     async fn approve(&self, _request: &CommandRequest) -> Verdict {
         Verdict::Deny
+    }
+}
+
+#[async_trait]
+impl HostApprover for DenyAll {
+    async fn approve_host(&self, _request: &FetchRequest) -> HostVerdict {
+        HostVerdict::Deny
     }
 }
 
@@ -105,19 +142,74 @@ pub struct SessionInfo {
 /// another Connection.
 pub type SharedSessionInfo = Arc<Mutex<SessionInfo>>;
 
-/// What core knows about a Session that its tools may need.
-#[derive(bon::Builder)]
-pub struct ToolContext {
-    /// The Workspace: the directory the model works in.
+/// The secrets a Session's tools may use, such as a Search Service's API key, looked up by name
+/// the same way as a Connection's secret. The default holds none.
+#[derive(Clone)]
+pub struct Secrets(Arc<SecretLookup>);
+
+/// Answers the name of a secret with its value, if there is one.
+type SecretLookup = dyn Fn(&str) -> Option<String> + Send + Sync;
+
+impl Secrets {
+    /// Creates the lookup, answering each name with what `lookup` returns for it.
+    pub fn new(lookup: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> Self {
+        Self(Arc::new(lookup))
+    }
+
+    /// Returns the secret called `name`, if there is one.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<String> {
+        (self.0)(name)
+    }
+}
+
+impl Default for Secrets {
+    fn default() -> Self {
+        Self::new(|_| None)
+    }
+}
+
+/// The Workspace a Session works in, with everything the tools that work on it need.
+pub struct Workspace {
+    /// The directory the model works in.
     pub root: PathBuf,
     /// Directories outside the Workspace that the model may read but not change, such as those
     /// of installed Skills.
-    #[builder(default)]
     pub readable: Vec<PathBuf>,
     /// Where the Session's shell commands run without asking.
     pub sandbox: Arc<Sandbox>,
+    /// The main checkout, when the Session works in a worktree of its own and lands its work
+    /// there. Missing for a Session in the main checkout.
+    pub main_checkout: Option<PathBuf>,
+}
+
+impl Workspace {
+    /// Describes the Workspace at `root`, whose shell commands run in `sandbox`, with no other
+    /// readable directories and no main checkout to land on.
+    #[must_use]
+    pub fn new(root: PathBuf, sandbox: Arc<Sandbox>) -> Self {
+        Self {
+            root,
+            readable: vec![],
+            sandbox,
+            main_checkout: None,
+        }
+    }
+}
+
+/// What core gives a Session's tools. Each part a Session lacks is missing, and the tools that
+/// need it are then not offered, so which tools a kind of Session gets follows from what core
+/// grants it.
+#[derive(bon::Builder)]
+pub struct ToolContext {
+    /// The Workspace the Session works in. Missing for a Session with no project, which then
+    /// gets no tool that reads or changes files or runs commands.
+    pub workspace: Option<Workspace>,
     /// Who decides on shell commands that would run on the host.
     pub approver: Arc<dyn Approver>,
+    /// Who decides which web hosts the model may fetch pages from. Missing refuses every host.
+    #[builder(default = Arc::new(DenyAll))]
+    pub host_approver: Arc<dyn HostApprover>,
     /// Who answers the model's Questions, if anyone does.
     pub asker: Option<Arc<dyn Asker>>,
     /// Where a tool reports something about the Session for the interface to act on, such as a
@@ -126,20 +218,29 @@ pub struct ToolContext {
     /// The Skills the model may load on its own.
     #[builder(default)]
     pub skills: Vec<Skill>,
-    /// The main checkout, when the Session works in a worktree of its own and lands its work
-    /// there. Missing for a Session in the main checkout.
-    pub main_checkout: Option<PathBuf>,
     /// Environment variables holding secrets, withheld from anything the model runs.
     #[builder(default)]
     pub secret_env: Vec<String>,
+    /// The secrets the tools may use themselves. A tool that reads one from here must also
+    /// withhold its name from anything the model runs, since only Connections' secrets are in
+    /// `secret_env`.
+    #[builder(default)]
+    pub secrets: Secrets,
     /// Facts about the Session, kept current as it moves between Connections.
     pub session_info: SharedSessionInfo,
 }
 
-/// Makes the tools for one Session from what core knows about it. Whoever sets Sessions up
-/// supplies one, so that core never depends on the tools themselves. It runs once for each
-/// Session, because which tools a Session gets, and the paths they work in, depend on that Session.
-pub type ToolFactory = dyn Fn(&ToolContext) -> io::Result<Vec<Box<dyn Tool>>> + Send + Sync;
+/// Makes the tools for one Session from what core gives them. Whoever sets Sessions up supplies
+/// one, so that core never depends on the tools themselves.
+pub trait ToolFactory: Send + Sync {
+    /// Makes every tool whose needs `context` meets, in the order they are offered to the model.
+    /// It runs once for each Session, because which tools a Session gets, and the paths they
+    /// work in, depend on that Session.
+    ///
+    /// # Errors
+    /// Fails if the Workspace cannot be read.
+    fn tools(&self, context: &ToolContext) -> io::Result<Vec<Box<dyn Tool>>>;
+}
 
 /// Everything the model can do to the project during a Session.
 pub struct ToolBox {
@@ -208,11 +309,15 @@ pub mod test_support {
     use async_trait::async_trait;
     use serde_json::{Value, json};
 
-    use super::{Approver, CommandRequest, SessionInfo, Tool, ToolBox, ToolError};
+    use super::{
+        Approver, CommandRequest, FetchRequest, HostApprover, HostVerdict, SessionInfo, Tool,
+        ToolBox, ToolError,
+    };
     use crate::connection::ToolSpec;
     use crate::protocol::Verdict;
 
-    /// An [`Approver`] that lets every command run, as a person who always says yes.
+    /// An [`Approver`] and [`HostApprover`] that lets everything through, as a person who always
+    /// says yes.
     pub struct AllowAll;
 
     #[async_trait]
@@ -222,13 +327,27 @@ pub mod test_support {
         }
     }
 
-    /// An [`Approver`] that puts off every question, as a Rebuild does.
+    #[async_trait]
+    impl HostApprover for AllowAll {
+        async fn approve_host(&self, _request: &FetchRequest) -> HostVerdict {
+            HostVerdict::Allow
+        }
+    }
+
+    /// An [`Approver`] and [`HostApprover`] that puts off every question, as a Rebuild does.
     pub struct DeferAll;
 
     #[async_trait]
     impl Approver for DeferAll {
         async fn approve(&self, _request: &CommandRequest) -> Verdict {
             Verdict::Defer
+        }
+    }
+
+    #[async_trait]
+    impl HostApprover for DeferAll {
+        async fn approve_host(&self, _request: &FetchRequest) -> HostVerdict {
+            HostVerdict::Defer
         }
     }
 

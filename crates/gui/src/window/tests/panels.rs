@@ -175,7 +175,7 @@ fn session_actions() -> Vec<Message> {
         Message::Pasted(Some("pasted".into())),
         Message::PromptResized(Size::new(300.0, 20.0)),
         Message::Scrolled { at_end: false },
-        Message::Answer(CommandAnswer::Allow),
+        Message::Answer(ApprovalAnswer::Allow),
         Message::Choose {
             question: 0,
             row: 0,

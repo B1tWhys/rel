@@ -12,6 +12,7 @@ mod turn;
 pub use code::{CodeLine, CodeSpan, SpanKind};
 pub use question::{Answer, Choice, Question, Response, describe_all};
 pub use report::{
-    ApprovalRequest, QuestionRequest, Replayed, Reply, ReportSender, SessionReport, Verdict,
+    ApprovalRequest, HostAnswer, HostApprovalRequest, QuestionRequest, Replayed, Reply,
+    ReportSender, SessionReport, Verdict,
 };
 pub use turn::{AgentEvent, ToolCallSummary, TurnEnd};

@@ -16,9 +16,7 @@ use iced::widget::{Space, Text, button, column, container, hover, row, text};
 use iced::{Element, Fill, Font};
 use lucide_icons::Icon;
 use serde_json::Value;
-use sstack::protocol::{
-    AgentEvent, ApprovalRequest, Question, Replayed, SessionReport, ToolCallSummary, TurnEnd,
-};
+use sstack::protocol::{AgentEvent, Question, Replayed, SessionReport, ToolCallSummary, TurnEnd};
 
 use crate::asked::{Asked, Asking, Controls};
 use crate::hint::hint;
@@ -74,7 +72,7 @@ pub struct Transcript {
 pub struct Handlers<Message> {
     /// Sent when the person answers an open question about a shell command, with the answer they
     /// chose.
-    pub answer: fn(CommandAnswer) -> Message,
+    pub answer: fn(ApprovalAnswer) -> Message,
     /// Sent when the person clicks a link in a reply, with the link's address.
     pub open: fn(String) -> Message,
     /// Sent when the person presses the copy button beside a part of the transcript, with the
@@ -137,45 +135,70 @@ impl ShownInput {
     }
 }
 
-/// A question to the person whether a command may run, and what became of it.
+/// A question to the person whether a tool call may go ahead, and what became of it.
 ///
 /// Once answered it shows as a word on its tool call's line, but the transcript keeps the whole
-/// command and note, so that a later change can show them again.
+/// question, so that a later change can show it again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Approval {
-    /// The command, exactly as it would run.
-    pub command: String,
-    /// Why the person is asked, if the asker said.
-    pub note: Option<String>,
-    /// Whether the person may choose to run the command in the Sandbox instead.
-    pub can_run_in_sandbox: bool,
+    /// What the person is asked to allow.
+    pub asked: Approving,
     /// Where the question stands.
     pub decision: Decision,
 }
 
-/// How the person answered a question whether a command may run.
+/// What a tool call asks the person to allow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Approving {
+    /// Running a shell command on the host.
+    Command {
+        /// The command, exactly as it would run.
+        command: String,
+        /// Why the person is asked, if the asker said.
+        note: Option<String>,
+        /// Whether the person may choose to run the command in the Sandbox instead.
+        can_run_in_sandbox: bool,
+    },
+    /// Fetching a web page from a host that is not yet an Approved Host.
+    Fetch {
+        /// The whole URL, whose path and query show what the fetch would send.
+        url: String,
+        /// The host an approval would cover.
+        host: String,
+        /// Whether the person may approve the host for every Session in the project.
+        can_allow_for_project: bool,
+    },
+}
+
+/// How the person answered a question whether a tool call may go ahead. Each question offers
+/// only some of these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommandAnswer {
-    /// Run it on the host, as the model asked.
+pub enum ApprovalAnswer {
+    /// Let it go ahead: run the command on the host, or make the host an Approved Host for this
+    /// Session.
     Allow,
-    /// Do not run it.
+    /// Make the host an Approved Host for every Session in the project.
+    AllowForProject,
+    /// Do not let it go ahead.
     Deny,
-    /// Run it in the Sandbox instead of on the host.
+    /// Run the command in the Sandbox instead of on the host.
     RunInSandbox,
 }
 
-/// Where a question whether a command may run stands.
+/// Where a question whether a tool call may go ahead stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
     /// The question waits for the person.
     Open,
-    /// The person let the command run on the host.
+    /// The person let the call go ahead.
     Allowed,
-    /// The person refused the command.
+    /// The person made the host an Approved Host for the whole project.
+    AllowedForProject,
+    /// The person refused the call.
     Denied,
     /// The person sent the command to the Sandbox instead of the host.
     Sandboxed,
-    /// The Turn ended before the person answered, which refuses the command.
+    /// The Turn ended before the person answered, which refuses the call.
     Unanswered,
 }
 
@@ -203,7 +226,16 @@ impl Transcript {
                 self.notice(words.clone());
                 true
             }
-            SessionReport::Approval(request) => self.ask(request),
+            SessionReport::Approval(request) => self.ask(Approving::Command {
+                command: request.command.clone(),
+                note: request.note.clone(),
+                can_run_in_sandbox: request.can_run_in_sandbox,
+            }),
+            SessionReport::HostApproval(request) => self.ask(Approving::Fetch {
+                url: request.url.clone(),
+                host: request.host.clone(),
+                can_allow_for_project: request.can_allow_for_project,
+            }),
             SessionReport::Question(request) => {
                 self.questions(request.questions.clone());
                 true
@@ -212,12 +244,13 @@ impl Transcript {
         }
     }
 
-    /// Notes the person's answer to the oldest open question about a command.
-    pub fn answered(&mut self, answer: CommandAnswer) {
+    /// Notes the person's answer to the oldest open question about a tool call.
+    pub fn answered(&mut self, answer: ApprovalAnswer) {
         let decision = match answer {
-            CommandAnswer::Allow => Decision::Allowed,
-            CommandAnswer::Deny => Decision::Denied,
-            CommandAnswer::RunInSandbox => Decision::Sandboxed,
+            ApprovalAnswer::Allow => Decision::Allowed,
+            ApprovalAnswer::AllowForProject => Decision::AllowedForProject,
+            ApprovalAnswer::Deny => Decision::Denied,
+            ApprovalAnswer::RunInSandbox => Decision::Sandboxed,
         };
         if let Some(approval) = self.open_approvals().next() {
             approval.decision = decision;
@@ -367,18 +400,16 @@ impl Transcript {
         });
     }
 
-    /// Puts `request` to the person on the newest tool call, which is the one asking, returning
-    /// whether there was a call to put it on. Tools run one at a time, and each is shown before
-    /// it runs.
-    fn ask(&mut self, request: &ApprovalRequest) -> bool {
+    /// Asks the person to allow `asked` on the newest tool call, which is the one asking,
+    /// returning whether there was a call to put it on. Tools run one at a time, and each is
+    /// shown before it runs.
+    fn ask(&mut self, asked: Approving) -> bool {
         let newest = self.blocks.iter_mut().rev().find_map(|block| match block {
             Block::Tool { approval, .. } => Some(approval),
             _ => None,
         });
         let approval = Approval {
-            command: request.command.clone(),
-            note: request.note.clone(),
-            can_run_in_sandbox: request.can_run_in_sandbox,
+            asked,
             decision: Decision::Open,
         };
         newest.map(|asked| *asked = Some(approval)).is_some()
@@ -582,32 +613,49 @@ fn copyable<'a, Message: Clone + 'a>(
     hover(base, container(hint(press, "Copy")).align_right(Fill))
 }
 
-impl Approval {
-    /// Draws the open question: why the person is asked, the whole command, and the buttons
-    /// that send the answer the person chose. The Sandbox button is there only when the asker
-    /// offers that choice.
+impl Approving {
+    /// Draws the open question: why the person is asked, what exactly would happen, as the
+    /// whole command or URL, and the buttons that send the answer the person chose. Only the
+    /// choices the asker offers have buttons.
     fn view<'a, Message: Clone + 'a>(
         &'a self,
-        answer: fn(CommandAnswer) -> Message,
+        answer: fn(ApprovalAnswer) -> Message,
     ) -> Element<'a, Message> {
-        let mut answers = vec![
-            button("Allow")
-                .on_press(answer(CommandAnswer::Allow))
-                .into(),
-        ];
-        if self.can_run_in_sandbox {
-            answers.push(
-                button("Run in sandbox")
-                    .on_press(answer(CommandAnswer::RunInSandbox))
-                    .into(),
-            );
-        }
-        answers.push(button("Deny").on_press(answer(CommandAnswer::Deny)).into());
-        let answers = row(answers).spacing(SPACING);
+        let choice = |label, chosen| button(label).on_press(answer(chosen)).into();
+        let (heading, shown, choices): (Option<String>, &str, Vec<Element<'a, Message>>) =
+            match self {
+                Self::Command {
+                    command,
+                    note,
+                    can_run_in_sandbox,
+                } => {
+                    let mut choices = vec![choice("Allow", ApprovalAnswer::Allow)];
+                    if *can_run_in_sandbox {
+                        choices.push(choice("Run in sandbox", ApprovalAnswer::RunInSandbox));
+                    }
+                    (note.clone(), command, choices)
+                }
+                Self::Fetch {
+                    url,
+                    host,
+                    can_allow_for_project,
+                } => {
+                    let mut choices = vec![choice("Allow for this Session", ApprovalAnswer::Allow)];
+                    if *can_allow_for_project {
+                        choices.push(choice(
+                            "Allow for this project",
+                            ApprovalAnswer::AllowForProject,
+                        ));
+                    }
+                    (Some(format!("Fetch from {host}?")), url, choices)
+                }
+            };
+        let mut choices = choices;
+        choices.push(choice("Deny", ApprovalAnswer::Deny));
         column![]
-            .push(self.note.as_deref().map(text))
-            .push(text(self.command.as_str()).font(Font::MONOSPACE))
-            .push(answers)
+            .push(heading.map(text))
+            .push(text(shown).font(Font::MONOSPACE))
+            .push(row(choices).spacing(SPACING))
             .spacing(SPACING)
             .into()
     }
@@ -620,6 +668,7 @@ impl Decision {
         match self {
             Self::Open => None,
             Self::Allowed => Some("allowed"),
+            Self::AllowedForProject => Some("allowed for project"),
             Self::Denied => Some("denied"),
             Self::Sandboxed => Some("sandboxed"),
             Self::Unanswered => Some("not answered"),
@@ -672,7 +721,7 @@ impl<'a> ToolCall<'a> {
             .approval
             .filter(|approval| approval.decision == Decision::Open)
         {
-            drawn = drawn.push(open.view(handlers.answer));
+            drawn = drawn.push(open.asked.view(handlers.answer));
         }
         container(drawn)
             .padding(SPACING)

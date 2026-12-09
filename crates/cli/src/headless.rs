@@ -15,7 +15,7 @@ use sstack::protocol::{AgentEvent, ReportSender, TurnEnd};
 use sstack::session::{self, SessionSummary};
 use sstack::tools::DenyAll;
 use sstack::workspace::Containers;
-use sstack_tools::standard;
+use sstack_tools::Standard;
 use tokio_util::sync::CancellationToken;
 
 use crate::Args;
@@ -44,7 +44,7 @@ pub async fn run(args: &Args, prompt: &str) -> Result<ExitCode> {
         .asker(|_| None)
         .reports(|_| ReportSender::new(|_| {}))
         .containers(Arc::new(Containers::new(Vec::new())))
-        .tools(&standard)
+        .tools(&Standard)
         .call()?;
     let cancel = CancellationToken::new();
     let out = stdout();

@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use bon::builder;
 
+use super::hosts::{ApprovedHosts, approved_hosts_path};
 use crate::agent::{Agent, AgentConfig};
 use crate::commands::{self, Skill};
 use crate::connection::{
@@ -21,7 +22,10 @@ use crate::session::{
     self, Entry, Naming, SessionError, SessionLog, SessionMetadata, SessionStore, SessionSummary,
     SkillListing,
 };
-use crate::tools::{Approver, Asker, SessionInfo, ToolBox, ToolContext, ToolFactory};
+use crate::tools::{
+    Approver, Asker, DenyAll, HostApprover, Secrets, SessionInfo, ToolBox, ToolContext,
+    ToolFactory, Workspace,
+};
 use crate::workspace::{self, Containers, Sandbox};
 
 /// The Session id that asks to resume the newest Session, archived or not.
@@ -222,8 +226,8 @@ pub struct Run {
     pub naming: Option<Naming>,
     /// The Connections the Session can switch between, with the one it runs on now.
     pub connections: Connections,
-    /// Whether this is a Scratch Session, which belongs to no project and gives the model no
-    /// tools.
+    /// Whether this is a Scratch Session, which belongs to no project, so the model can reach
+    /// the web but no files or commands.
     pub scratch: bool,
     /// Whether the Session may Rebuild.
     pub rebuildable: bool,
@@ -252,6 +256,29 @@ fn workplace(main: &Path, id: &str, wants_worktree: bool) -> Workplace {
         }
     };
     Workplace { worktree, notice }
+}
+
+/// Makes the [`HostApprover`] for the Session stored at `log`, in the project whose main
+/// checkout is `main`, missing for a Scratch Session. With `reports` it asks the person about
+/// each host that is not yet an Approved Host. Without, as when nobody is there to answer, it
+/// lets through only the project's Approved Hosts.
+///
+/// # Errors
+/// Fails if the operating system gives no place for the person's data.
+fn host_approver(
+    log: &Path,
+    main: Option<&Path>,
+    reports: Option<ReportSender>,
+) -> Result<Arc<dyn HostApprover>, SetupError> {
+    let data = app_dir(dirs::data_dir())?;
+    let project = main.map(|main| approved_hosts_path(&data, main));
+    Ok(match (reports, project) {
+        (Some(reports), project) => {
+            Arc::new(ApprovedHosts::asking(reports, log.to_owned(), project))
+        }
+        (None, Some(project)) => Arc::new(ApprovedHosts::without_asking(project)),
+        (None, None) => Arc::new(DenyAll),
+    })
 }
 
 /// Readies a harness for the project the person started in, with the [`Connection`] and model
@@ -285,7 +312,7 @@ pub fn prepare(
     /// The runtime for the Session's Sandbox, shared with every other Session of the run.
     containers: Arc<Containers>,
     /// Makes the tools the model may use in the Session.
-    tools: &ToolFactory,
+    tools: &dyn ToolFactory,
 ) -> Result<Run, SetupError> {
     let config = load_settings()?;
     if let Some(asked) = connection {
@@ -306,6 +333,10 @@ pub fn prepare(
     let model = model.unwrap_or_else(|| config.model(connection)).to_owned();
     let name_model = config.name_model(connection).to_owned();
     let id = session::session_id(&session.path);
+    let asker = asker(&id);
+    let reports = reports(&id);
+    let answering = asker.is_some().then(|| reports.clone());
+    let host_approver = host_approver(&session.path, main.as_deref(), answering)?;
     let Readied {
         configured,
         installed,
@@ -320,8 +351,9 @@ pub fn prepare(
         directory,
         wants_worktree: session.wants_worktree,
         approver: approver(&id),
-        asker: asker(&id),
-        reports: reports(&id),
+        host_approver,
+        asker,
+        reports,
         containers,
         tools,
     })?;
@@ -565,6 +597,14 @@ fn offered_skills(installed: &[Skill]) -> Vec<Skill> {
         .collect()
 }
 
+/// Returns the secrets the tools of a Session in the project at `main` may use, found where a
+/// Connection's secret would be: the system keyring, the environment, or the `.env` file in
+/// `main`.
+fn project_secrets(main: &Path) -> Secrets {
+    let main = main.to_owned();
+    Secrets::new(move |name| resolve_secret(name, &SystemKeyring, &main).ok())
+}
+
 /// What a Session's models run on.
 struct Configured {
     /// What the agent runs on.
@@ -585,6 +625,8 @@ fn agent_config(
     place: &Workplace,
     /// Who decides on the Session's shell commands that would run on the host.
     approver: Arc<dyn Approver>,
+    /// Who decides which web hosts the model may fetch pages from in the Session.
+    host_approver: Arc<dyn HostApprover>,
     /// Who answers the model's Questions in the Session, if anyone does.
     asker: Option<Arc<dyn Asker>>,
     /// Where the Session's tools report things for the interface to act on.
@@ -592,7 +634,7 @@ fn agent_config(
     /// The runtime for the Session's Sandbox.
     containers: Arc<Containers>,
     /// Makes the tools the model may use in the Session.
-    tools: &ToolFactory,
+    tools: &dyn ToolFactory,
     /// Every Skill installed for the Session. The model may read the files of all of them, since
     /// a person may run any of them, but is offered only those it may load on its own.
     skills: &[Skill],
@@ -604,25 +646,30 @@ fn agent_config(
     let secret = resolve_secret(&connection.secret, &SystemKeyring, backend.main)?;
     let root = place.worktree.as_deref().unwrap_or(backend.main);
     let workspace = root.canonicalize()?;
-    let context = ToolContext {
+    let workspace = Workspace {
         readable: (skills.iter())
             .filter_map(|s| s.path.parent().map(Path::to_owned))
             .collect(),
         sandbox: Arc::new(Sandbox::new(containers, id, &workspace)),
         root: workspace,
+        main_checkout: place.worktree.as_ref().map(|_| backend.main.to_owned()),
+    };
+    let context = ToolContext {
+        workspace: Some(workspace),
         approver,
+        host_approver,
         asker,
         reports,
         skills: offered_skills(skills),
-        main_checkout: place.worktree.as_ref().map(|_| backend.main.to_owned()),
         secret_env: backend.secrets.clone(),
+        secrets: project_secrets(backend.main),
         session_info: Arc::new(Mutex::new(SessionInfo {
             session_id: id.to_owned(),
             model: backend.model.clone(),
             effort: Some(connection.effort),
         })),
     };
-    let tools = ToolBox::new(tools(&context)?, context.session_info);
+    let tools = ToolBox::new(tools.tools(&context)?, context.session_info);
     let home = dirs::home_dir();
     let claude = commands::claude_directory(home.as_deref(), |name| std::env::var_os(name));
     let system = session::system_prompt(root, claude.as_deref());
@@ -645,11 +692,22 @@ fn agent_config(
 }
 
 /// Decides what a Scratch Session's agent and naming model run on. A Scratch Session has no
-/// project, so its Connection's secret never comes from a `.env` file, and it gets no tools.
+/// project, so no secret, its Connection's or a tool's, ever comes from a `.env` file. Its tools
+/// get no Workspace and nobody to ask Questions, which leaves them only the web.
+#[builder]
 fn scratch_configured(
+    /// The Connection the Session runs on.
     connection: &Connection,
+    /// The identifier of the model to request.
     model: &str,
+    /// The id of the Session.
     id: &str,
+    /// Who decides which web hosts the model may fetch pages from in the Session.
+    host_approver: Arc<dyn HostApprover>,
+    /// Where the Session's tools report things for the interface to act on.
+    reports: ReportSender,
+    /// Makes the tools the model may use in the Session.
+    tools: &dyn ToolFactory,
 ) -> Result<Configured, SetupError> {
     SystemKeyring::connect();
     let secret = resolve_secret_without_dotenv(&connection.secret, &SystemKeyring)?;
@@ -657,18 +715,26 @@ fn scratch_configured(
     let home = dirs::home_dir();
     let claude = commands::claude_directory(home.as_deref(), |name| std::env::var_os(name));
     let system = session::scratch_prompt(claude.as_deref());
-    let session_info = Arc::new(Mutex::new(SessionInfo {
-        session_id: id.to_owned(),
-        model: model.to_owned(),
-        effort: Some(connection.effort),
-    }));
+    let context = ToolContext::builder()
+        .approver(Arc::new(DenyAll))
+        .host_approver(host_approver)
+        .reports(reports)
+        .secrets(Secrets::new(|name| {
+            resolve_secret_without_dotenv(name, &SystemKeyring).ok()
+        }))
+        .session_info(Arc::new(Mutex::new(SessionInfo {
+            session_id: id.to_owned(),
+            model: model.to_owned(),
+            effort: Some(connection.effort),
+        })))
+        .build();
     Ok(Configured {
         namer: opened.namer,
         agent: AgentConfig {
             provider: opened.provider,
             model: model.to_owned(),
             system,
-            tools: ToolBox::new(Vec::new(), session_info),
+            tools: ToolBox::new(tools.tools(&context)?, context.session_info),
             context_limit: connection.context_limit,
         },
     })
@@ -704,6 +770,8 @@ struct ReadiedInput<'a> {
     wants_worktree: bool,
     /// Who decides on shell commands that would run on the host.
     approver: Arc<dyn Approver>,
+    /// Who decides which web hosts the model may fetch pages from.
+    host_approver: Arc<dyn HostApprover>,
     /// Who answers the model's Questions, if anyone does.
     asker: Option<Arc<dyn Asker>>,
     /// Where the Session's tools report things for the interface to act on.
@@ -711,11 +779,11 @@ struct ReadiedInput<'a> {
     /// The runtime for the Session's Sandbox.
     containers: Arc<Containers>,
     /// Makes the tools the model may use in the Session.
-    tools: &'a ToolFactory,
+    tools: &'a dyn ToolFactory,
 }
 
 /// Readies a Session's agent configuration, Skills, Skill listing and Workplace. A project
-/// Session works in its checkout; a Scratch Session has no checkout and no tools.
+/// Session works in its checkout; a Scratch Session has no checkout, so only tools that need none.
 fn readied(input: ReadiedInput<'_>) -> Result<Readied, SetupError> {
     let ReadiedInput {
         config,
@@ -726,6 +794,7 @@ fn readied(input: ReadiedInput<'_>) -> Result<Readied, SetupError> {
         directory,
         wants_worktree,
         approver,
+        host_approver,
         asker,
         reports,
         containers,
@@ -733,7 +802,14 @@ fn readied(input: ReadiedInput<'_>) -> Result<Readied, SetupError> {
     } = input;
     let Some(main) = main else {
         return Ok(Readied {
-            configured: scratch_configured(connection, model, id)?,
+            configured: scratch_configured()
+                .connection(connection)
+                .model(model)
+                .id(id)
+                .host_approver(host_approver)
+                .reports(reports)
+                .tools(tools)
+                .call()?,
             installed: personal_skills(),
             listing: SkillListing::new(&[], connection.context_limit),
             place: Workplace {
@@ -760,6 +836,7 @@ fn readied(input: ReadiedInput<'_>) -> Result<Readied, SetupError> {
         .id(id)
         .place(&place)
         .approver(approver)
+        .host_approver(host_approver)
         .maybe_asker(asker)
         .reports(reports)
         .containers(containers)

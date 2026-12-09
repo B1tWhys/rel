@@ -27,6 +27,9 @@ pub struct SessionMetadata {
     /// field existed keep working as they did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rebuildable: Option<bool>,
+    /// The hosts the person made Approved Hosts for this Session only, in the order approved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approved_hosts: Vec<String>,
     /// Facts written by a newer Harness Source, kept so that an older Running Harness, such as
     /// one relaunched from an earlier commit, does not lose them when it changes the file.
     #[serde(flatten)]

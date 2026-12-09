@@ -11,7 +11,7 @@ use crate::agent::AgentHandle;
 use crate::commands::{self, Lookup, Skill};
 use crate::connection::Connections;
 use crate::open_session::{Outcome, Refusal, SessionEvent, SessionState, SetupError};
-use crate::protocol::{Reply, ReportSender, Response, SessionReport, TurnEnd, Verdict};
+use crate::protocol::{HostAnswer, Reply, ReportSender, Response, SessionReport, TurnEnd, Verdict};
 use crate::session::Naming;
 
 /// Control of one open Session, which starts, pauses and cancels its Turns and keeps track of what
@@ -46,6 +46,8 @@ pub struct SessionController {
 enum Open {
     /// Whether a shell command may run.
     Approval(Reply<Verdict>),
+    /// Whether the model may fetch from a web host.
+    HostApproval(Reply<HostAnswer>),
     /// The model's Questions.
     Questions(Reply<Response>),
 }
@@ -55,6 +57,7 @@ impl Open {
     fn defer(self) {
         match self {
             Self::Approval(reply) => reply.send(Verdict::Defer),
+            Self::HostApproval(reply) => reply.send(HostAnswer::Defer),
             Self::Questions(reply) => reply.send(Response::Deferred),
         }
     }
@@ -214,6 +217,10 @@ impl SessionController {
             }
             SessionReport::Approval(request) => {
                 self.open = Some(Open::Approval(request.reply.clone()));
+                SessionEvent::Asked
+            }
+            SessionReport::HostApproval(request) => {
+                self.open = Some(Open::HostApproval(request.reply.clone()));
                 SessionEvent::Asked
             }
             SessionReport::Question(request) => {
@@ -383,7 +390,7 @@ mod tests {
     use crate::commands::Command;
     use crate::connection::scripted::ScriptedProvider;
     use crate::open_session::Exit;
-    use crate::protocol::{ApprovalRequest, QuestionRequest};
+    use crate::protocol::{ApprovalRequest, HostApprovalRequest, QuestionRequest};
     use crate::running_harness::RunningHarness;
     use crate::session::{AssistantEntry, Entry, SessionLog, StopReason, Usage};
     use crate::tools::DenyAll;
@@ -734,6 +741,32 @@ mod tests {
         let binary = PathBuf::from("/bin/sstack");
         let built = harness.build_finished(Some(binary.clone()), &mut session);
         assert_eq!(built, Some(Outcome::Exit(Exit::Rebuild(binary))));
+    }
+
+    #[tokio::test]
+    async fn a_rebuild_puts_off_a_question_about_a_web_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = controller(&dir, "a");
+        let mut harness = RunningHarness::default();
+        let (reply, mut answer) = Reply::new();
+        let asked = SessionReport::HostApproval(HostApprovalRequest {
+            url: "https://docs.rs/".into(),
+            host: "docs.rs".into(),
+            can_allow_for_project: true,
+            reply,
+        });
+        let _ = harness
+            .in_session(&mut session, &mut NoOtherSessions)
+            .submit("go");
+        let _ = harness
+            .in_session(&mut session, &mut NoOtherSessions)
+            .report(&asked);
+
+        let _ = harness
+            .in_session(&mut session, &mut NoOtherSessions)
+            .submit("/rebuild");
+
+        assert_eq!(answer.try_recv(), Ok(HostAnswer::Defer));
     }
 
     #[tokio::test]

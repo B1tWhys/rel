@@ -11,15 +11,19 @@ use serde_json::json;
 use sstack::connection::scripted::{Scripted, ScriptedProvider};
 use sstack::connection::{Config, Connections, SecretStore};
 use sstack::open_session::SessionState;
-use sstack::protocol::{AgentEvent, ApprovalRequest, Reply, ToolCallSummary, TurnEnd, Verdict};
+use sstack::protocol::{
+    AgentEvent, ApprovalRequest, HostAnswer, HostApprovalRequest, Reply, ToolCallSummary, TurnEnd,
+    Verdict,
+};
 use sstack::session::{Entry, Naming, StopReason, ToolCall};
 use sstack::vim::{VimEvent, VimMode, VimState};
 use tempfile::TempDir;
+use tokio::sync::oneshot;
 
 use super::*;
 use crate::asked::Asking;
 use crate::test_support::{ask_call, bash_call, path_of, readied, reply, typed, worktree_of};
-use crate::transcript::{Approval, Block, CommandAnswer, Decision, ShownInput};
+use crate::transcript::{Approval, ApprovalAnswer, Approving, Block, Decision, ShownInput};
 
 /// The id of the prompt in the Session View a window opens with, which is its second Content
 /// Panel, after the Sessions List.
@@ -377,7 +381,7 @@ async fn after_a_relaunch_a_put_off_question_comes_back_as_it_was() {
         .duration_since(waiting.1)
         .unwrap_or_else(|early| early.duration());
     assert!(apart < Duration::from_secs(1), "{apart:?}");
-    let _ = window.update(Message::Answer(CommandAnswer::Allow));
+    let _ = window.update(Message::Answer(ApprovalAnswer::Allow));
     let _ = until_turn_ends_on(&mut window, &mut reports).await;
     assert!(copy.path().join("ran").exists());
 }
@@ -398,7 +402,7 @@ async fn backing_out_of_a_rebuild_asks_again_where_it_asked_before() {
 
     assert_eq!(shown(&window), asked);
     assert_eq!(window.view_ref().queue_position(), waiting);
-    let _ = window.update(Message::Answer(CommandAnswer::Allow));
+    let _ = window.update(Message::Answer(ApprovalAnswer::Allow));
     let _ = until_turn_ends_on(&mut window, &mut reports).await;
     assert!(dir.path().join("ran").exists());
 }
@@ -1052,9 +1056,11 @@ fn asked_bash(command: &str, decision: Decision, failed: bool) -> Block {
         failed,
         expanded: false,
         approval: Some(Approval {
-            command: command.into(),
-            note: Some(HOST_NOTE.into()),
-            can_run_in_sandbox: false,
+            asked: Approving::Command {
+                command: command.into(),
+                note: Some(HOST_NOTE.into()),
+                can_run_in_sandbox: false,
+            },
             decision,
         }),
     }
@@ -1083,7 +1089,7 @@ async fn a_shell_command_the_sandbox_cannot_run_runs_once_the_person_allows_it()
     until_asked(&mut window, &mut reports).await;
     assert_eq!(window.view_ref().state(), SessionState::AwaitingAnswer);
 
-    let _ = window.update(Message::Answer(CommandAnswer::Allow));
+    let _ = window.update(Message::Answer(ApprovalAnswer::Allow));
 
     assert_eq!(window.view_ref().state(), SessionState::Working);
     let _ = until_turn_ends_on(&mut window, &mut reports).await;
@@ -1097,7 +1103,7 @@ async fn a_denied_shell_command_does_not_run_and_its_call_shows_as_failed() {
     let _ = send(&mut window, "go");
     until_asked(&mut window, &mut reports).await;
 
-    let _ = window.update(Message::Answer(CommandAnswer::Deny));
+    let _ = window.update(Message::Answer(ApprovalAnswer::Deny));
     let _ = until_turn_ends_on(&mut window, &mut reports).await;
 
     assert!(!dir.path().join("ran").exists());
@@ -1148,7 +1154,7 @@ async fn an_answered_question_shrinks_to_its_tool_line_but_is_kept_whole() {
     let _ = send(&mut window, "go");
     until_asked(&mut window, &mut reports).await;
 
-    let _ = window.update(Message::Answer(CommandAnswer::Allow));
+    let _ = window.update(Message::Answer(ApprovalAnswer::Allow));
     let _ = until_turn_ends_on(&mut window, &mut reports).await;
 
     let allowed = asked_bash(command, Decision::Allowed, false);
@@ -1190,7 +1196,7 @@ async fn a_pill_shows_only_while_a_question_waits_out_of_view() {
     let _ = window.update(Message::Scrolled { at_end: false });
     assert!(simulator(window.view()).find(WAITING).is_ok());
 
-    let _ = window.update(Message::Answer(CommandAnswer::Deny));
+    let _ = window.update(Message::Answer(ApprovalAnswer::Deny));
     assert!(simulator(window.view()).find(WAITING).is_err());
 }
 
@@ -1219,7 +1225,7 @@ async fn a_denied_call_says_so_on_its_line() {
     let _ = send(&mut window, "go");
     until_asked(&mut window, &mut reports).await;
 
-    let _ = window.update(Message::Answer(CommandAnswer::Deny));
+    let _ = window.update(Message::Answer(ApprovalAnswer::Deny));
     let _ = until_turn_ends_on(&mut window, &mut reports).await;
 
     let mut ui = simulator(window.view());
@@ -1289,6 +1295,58 @@ async fn pressing_run_in_sandbox_answers_the_question() {
 
     assert_eq!(answer.try_recv(), Ok(Verdict::RunInSandbox));
     assert_eq!(window.view_ref().state(), SessionState::Idle);
+}
+
+/// Has `window` show a `web_fetch` call of `https://docs.rs/?q=1` and ask whether it may fetch
+/// from `docs.rs`, offering the project when `project`, returning the way to see the answer.
+fn ask_about_host(window: &mut Window, project: bool) -> oneshot::Receiver<HostAnswer> {
+    let call = ToolCallSummary {
+        name: "web_fetch".into(),
+        input: r#"{"url":"https://docs.rs/?q=1"}"#.into(),
+    };
+    let _ = window.update(Message::Report(
+        "1".into(),
+        SessionReport::Agent(AgentEvent::ToolStarted(call)),
+    ));
+    let (reply, answer) = Reply::new();
+    let request = HostApprovalRequest {
+        url: "https://docs.rs/?q=1".into(),
+        host: "docs.rs".into(),
+        can_allow_for_project: project,
+        reply,
+    };
+    let _ = window.update(Message::Report(
+        "1".into(),
+        SessionReport::HostApproval(request),
+    ));
+    answer
+}
+
+#[tokio::test]
+async fn pressing_allow_for_this_project_answers_the_host_question() {
+    let (_dir, mut window) = window(vec![]);
+    let mut answer = ask_about_host(&mut window, true);
+
+    interact(&mut window, |ui| {
+        let _ = ui.click("Allow for this project").unwrap();
+    });
+
+    assert_eq!(answer.try_recv(), Ok(HostAnswer::AllowForProject));
+    assert_eq!(window.view_ref().state(), SessionState::Idle);
+}
+
+#[tokio::test]
+async fn a_host_question_shows_the_url_and_offers_the_project_only_when_it_can() {
+    let (_dir, mut window) = window(vec![]);
+    let mut answer = ask_about_host(&mut window, false);
+
+    interact(&mut window, |ui| {
+        assert!(ui.find("https://docs.rs/?q=1").is_ok());
+        assert!(ui.find("Allow for this project").is_err());
+        let _ = ui.click("Allow for this Session").unwrap();
+    });
+
+    assert_eq!(answer.try_recv(), Ok(HostAnswer::AllowForSession));
 }
 
 #[tokio::test]

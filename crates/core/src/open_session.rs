@@ -2,11 +2,13 @@
 //! has open, so that every interface follows the same rules for what the person's input does.
 
 mod controller;
+mod hosts;
 mod reporting;
 mod setup;
 mod state;
 
 pub use controller::{NoOtherSessions, OpenSessions, SessionController, skill_prompt};
+pub use hosts::{ApprovedHosts, approved_hosts_path};
 pub use reporting::{ReportingApprover, ReportingAsker};
 pub use setup::{
     AskedConnection, LATEST, Place, Run, SetupError, Start, installed_skills, listed_sessions,

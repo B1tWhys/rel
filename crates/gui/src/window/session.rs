@@ -13,7 +13,8 @@ use sstack::connection::Connections;
 use sstack::open_session::SessionController;
 use sstack::open_session::SessionState;
 use sstack::protocol::{
-    Answer, ApprovalRequest, QuestionRequest, Replayed, Response, SessionReport, TurnEnd, Verdict,
+    Answer, ApprovalRequest, HostAnswer, HostApprovalRequest, QuestionRequest, Replayed, Response,
+    SessionReport, TurnEnd, Verdict,
 };
 use sstack::running_harness::Waits;
 use sstack::session::{self, SessionSummary};
@@ -24,7 +25,34 @@ use super::sessions_list::{Activity, Row};
 use super::{Message, Opened};
 use crate::asked::Asking;
 use crate::reports::Reports;
-use crate::transcript::{CommandAnswer, Transcript};
+use crate::transcript::{ApprovalAnswer, Transcript};
+
+/// A question whether a tool call may go ahead, waiting for the person.
+enum Pending {
+    /// Whether a shell command may run on the host.
+    Command(ApprovalRequest),
+    /// Whether the model may fetch from a web host.
+    Host(HostApprovalRequest),
+}
+
+impl Pending {
+    /// Sends the person's `answer` to whoever asked. An answer the question never offered
+    /// refuses.
+    fn answer(self, answer: ApprovalAnswer) {
+        match self {
+            Self::Command(question) => question.reply.send(match answer {
+                ApprovalAnswer::Allow => Verdict::Allow,
+                ApprovalAnswer::RunInSandbox => Verdict::RunInSandbox,
+                ApprovalAnswer::Deny | ApprovalAnswer::AllowForProject => Verdict::Deny,
+            }),
+            Self::Host(question) => question.reply.send(match answer {
+                ApprovalAnswer::Allow => HostAnswer::AllowForSession,
+                ApprovalAnswer::AllowForProject => HostAnswer::AllowForProject,
+                ApprovalAnswer::Deny | ApprovalAnswer::RunInSandbox => HostAnswer::Deny,
+            }),
+        }
+    }
+}
 
 /// Something that ended while the person was looking at another Session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,11 +94,11 @@ pub struct TrackedSession {
     runnable: Arc<[Suggestion]>,
     /// What has been said in the Session, including before the window opened.
     pub(super) transcript: Transcript,
-    /// Questions about shell commands that the Session's Turn is waiting on, oldest first, which
-    /// the transcript shows and the person answers in that order. Dropping one unanswered, as
-    /// closing the window does, denies it. Each goes when its Turn ends or parks, and one that a
-    /// Rebuild put off is asked again when the Turn carries on.
-    approvals: VecDeque<ApprovalRequest>,
+    /// Questions about shell commands and web hosts that the Session's Turn is waiting on, oldest
+    /// first, which the transcript shows and the person answers in that order. Dropping one
+    /// unanswered, as closing the window does, denies it. Each goes when its Turn ends or parks,
+    /// and one that a Rebuild put off is asked again when the Turn carries on.
+    approvals: VecDeque<Pending>,
     /// The model's Questions that the Session's Turn is waiting on, oldest first, which the
     /// transcript shows and the person answers in that order. Dropping one unanswered, as closing
     /// the window does, gives the model no answer.
@@ -322,7 +350,12 @@ impl TrackedSession {
     /// for the Running Harness to work out.
     pub fn observe(&mut self, report: &SessionReport, on_screen: bool) -> bool {
         match report {
-            SessionReport::Approval(question) => self.approvals.push_back(question.clone()),
+            SessionReport::Approval(question) => {
+                self.approvals.push_back(Pending::Command(question.clone()));
+            }
+            SessionReport::HostApproval(question) => {
+                self.approvals.push_back(Pending::Host(question.clone()));
+            }
             SessionReport::Question(request) => self.asked.push_back(request.clone()),
             SessionReport::Resumed(entries) => {
                 self.first_prompt = self.first_prompt.take().or(first_prompt(entries));
@@ -354,15 +387,11 @@ impl TrackedSession {
         !self.approvals.is_empty() || !self.asked.is_empty()
     }
 
-    /// Answers the oldest open question about a shell command, if there is one, with the answer
-    /// the person chose.
-    pub fn answer(&mut self, answer: CommandAnswer) {
+    /// Answers the oldest open question about a shell command or web host, if there is one, with
+    /// the answer the person chose.
+    pub fn answer(&mut self, answer: ApprovalAnswer) {
         if let Some(question) = self.approvals.pop_front() {
-            question.reply.send(match answer {
-                CommandAnswer::Allow => Verdict::Allow,
-                CommandAnswer::Deny => Verdict::Deny,
-                CommandAnswer::RunInSandbox => Verdict::RunInSandbox,
-            });
+            question.answer(answer);
             self.transcript.answered(answer);
             self.control(SessionController::answered);
         }

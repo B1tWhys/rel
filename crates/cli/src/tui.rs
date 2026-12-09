@@ -49,7 +49,7 @@ use sstack::session::{SessionStore, SessionSummary};
 use sstack::tools::{Approver, Asker};
 use sstack::workspace::{Checkout, Containers};
 use sstack::{session, workspace};
-use sstack_tools::standard;
+use sstack_tools::Standard;
 use theme::ColorDepth;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -145,7 +145,7 @@ impl Sessions for LiveSessions<'_> {
             .asker(asker)
             .reports(reports)
             .containers(self.containers.clone())
-            .tools(&standard)
+            .tools(&Standard)
             .call()?;
         let id = session::session_id(&run.session);
         Ok(Opened {

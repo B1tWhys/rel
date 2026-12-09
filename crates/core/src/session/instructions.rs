@@ -10,9 +10,11 @@ use crate::commands::Skill;
 const BASE_PROMPT: &str = "You are sstack, a coding agent working in the user's project. \
 Use the tools to inspect and change the project, and verify your changes before finishing. \
 Be direct, and report results faithfully, including anything that failed.";
-/// The instructions a Scratch Session starts with, which has no project and no tools.
-const SCRATCH_PROMPT: &str = "You are a general-purpose agent. This Session has no tools. \
-Answer directly, and say when you do not know.";
+/// The instructions a Scratch Session starts with, which has no project, so its only tools reach
+/// the web.
+const SCRATCH_PROMPT: &str = "You are a general-purpose agent. This Session belongs to no \
+project: you cannot read or change files or run commands, but you can search the web and read \
+web pages when your tools allow. Answer directly, and say when you do not know.";
 /// The file a project keeps its own instructions in.
 const INSTRUCTIONS_FILE: &str = "AGENTS.md";
 /// The file, in Claude Code's directory, a person keeps instructions for every project in.

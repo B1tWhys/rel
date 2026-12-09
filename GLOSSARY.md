@@ -11,7 +11,7 @@ One durable conversation between a person and the agent, recorded as an append-o
 _Avoid_: Chat, thread, conversation
 
 **Scratch Session**:
-A Session that belongs to no project and gives the model no tools, for questions unrelated to any project.
+A Session that belongs to no project, so the model can reach the web but no files or commands, for questions unrelated to any project.
 _Avoid_: Global session, standalone session
 
 **Session Name**:
@@ -147,6 +147,14 @@ _Avoid_: Hidden file, secret file
 **Sandbox**:
 The container a Session's shell commands run in without asking the person. It sees the Workspace, without its Protected Paths, and the crates the person has downloaded, which it cannot change. It has no network.
 _Avoid_: Jail, container (when the Sandbox is meant)
+
+**Approved Host**:
+A web host the person has allowed the model to fetch pages from, for one Session or for every Session in the project. Approving a host never approves its subdomains, and a host appearing in search results does not approve it.
+_Avoid_: Allowed domain, whitelist, trusted site
+
+**Search Service**:
+A web search service the model's searches go to, returning results without the pages themselves. It is separate from a Provider, which serves models.
+_Avoid_: Search provider, search backend, search engine
 
 ### Input
 

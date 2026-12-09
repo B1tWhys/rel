@@ -2,7 +2,9 @@
 
 The tools are adapters, as the interfaces are, but for the agent instead of the person. They live in `sstack-tools`, which depends on core. Core never depends on them. Core's `tools` module is the port, built around the `Tool` trait.
 
-Core cannot build its own tools, so whoever sets a Session up hands core a `ToolFactory`, a function that makes that Session's tools. Each interface passes `sstack_tools::standard`.
+Core cannot build its own tools, so whoever sets a Session up hands core a `ToolFactory`, which makes that Session's tools. Each interface passes `sstack_tools::Standard`.
+
+The factory is given what core grants the Session, such as a Workspace, someone to ask, or a Search Service's key, and it offers each tool only when what that tool needs is there. A kind of Session is therefore a choice of what to grant, made in core: a Scratch Session gets no Workspace, so it gets no tool that reads files or runs commands. We rejected a factory method for each kind of Session, because every new kind would have changed the port and every factory, test fakes included.
 
 The alternative was a `tools` module inside core, which is what we had. It made the agent import its own adapters, and every new tool meant changing core.
 

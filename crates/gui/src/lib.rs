@@ -37,7 +37,7 @@ use sstack::session::SessionStore;
 use sstack::tools::Asker;
 use sstack::workspace::{Checkout, Containers};
 use sstack::{session, workspace};
-use sstack_tools::standard;
+use sstack_tools::Standard;
 use window::{LayoutFile, Message, Opened, Ready, Sessions, StartingConnections, Window};
 
 // The flags match the TUI's, except `--prompt`, but are defined apart from the CLI's, because
@@ -282,7 +282,7 @@ impl Sessions for LiveSessions {
             .asker(|_| Some(asker))
             .reports(|_| sender.clone())
             .containers(Arc::clone(&self.containers))
-            .tools(&standard)
+            .tools(&Standard)
             .call()?;
         Ok(Opened {
             run,

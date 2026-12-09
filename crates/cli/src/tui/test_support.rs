@@ -12,9 +12,9 @@ use sstack::connection::{Config, Connections, Provider, SecretStore};
 use sstack::open_session::{ReportingApprover, ReportingAsker};
 use sstack::protocol::ReportSender;
 use sstack::session::{self, AssistantEntry, SessionLog, StopReason, ToolCall, Usage};
-use sstack::tools::{Approver, Asker, SessionInfo, ToolBox, ToolContext};
+use sstack::tools::{Approver, Asker, SessionInfo, ToolBox, ToolContext, ToolFactory, Workspace};
 use sstack::workspace::Sandbox;
-use sstack_tools::standard;
+use sstack_tools::Standard;
 
 use super::component::{Component, KeyOutcome};
 use super::event::{EventSender, SessionSender};
@@ -180,9 +180,9 @@ fn toolbox(
     approver: Arc<dyn Approver>,
     asker: Option<Arc<dyn Asker>>,
 ) -> ToolBox {
+    let workspace = Workspace::new(directory.to_owned(), Arc::new(Sandbox::disabled()));
     let context = ToolContext::builder()
-        .root(directory.to_owned())
-        .sandbox(Arc::new(Sandbox::disabled()))
+        .workspace(workspace)
         .approver(approver)
         .maybe_asker(asker)
         .reports(ReportSender::new(|_| {}))
@@ -192,7 +192,7 @@ fn toolbox(
             effort: None,
         })))
         .build();
-    ToolBox::new(standard(&context).unwrap(), context.session_info)
+    ToolBox::new(Standard.tools(&context).unwrap(), context.session_info)
 }
 
 /// Returns what a test agent runs on with `tools`, and no system prompt.

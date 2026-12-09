@@ -1,0 +1,14 @@
+---
+source: crates/cli/src/tui/components/approval.rs
+expression: shown.backend()
+---
+"        ┌ Approve web host ────┐        "
+"        │Fetch                 │        "
+"        │https://docs.rs/htmd/l│        "
+"        │atest/htmd/?search=con│        "
+"        │vert                  │        "
+"        │                      │        "
+"        │Allow docs.rs for [s: │        "
+"        │this Session / p: this│        "
+"        │project / N]          │        "
+"        └──────────────────────┘        "

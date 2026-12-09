@@ -18,9 +18,9 @@ use sstack::connection::{
 };
 use sstack::open_session::{Place, ReportingApprover, ReportingAsker, Run, Start};
 use sstack::session::{AssistantEntry, Entry, SessionLog, StopReason, ToolCall, Usage};
-use sstack::tools::{SessionInfo, ToolBox, ToolContext};
+use sstack::tools::{SessionInfo, ToolBox, ToolContext, ToolFactory, Workspace};
 use sstack::workspace::{Checkout, Sandbox};
-use sstack_tools::standard;
+use sstack_tools::Standard;
 
 use crate::reports::Reports;
 use crate::window::{LayoutFile, Message, Opened, Ready, Sessions, StartingConnections};
@@ -92,9 +92,9 @@ pub fn store(dir: &Path, id: &str, entries: &[Entry]) {
 fn open_stored(dir: &Path, path: PathBuf, script: Vec<Scripted>) -> Opened {
     let (log, entries) = SessionLog::open(&path).unwrap();
     let (reports, sender) = Reports::new();
+    let workspace = Workspace::new(dir.to_owned(), Arc::new(Sandbox::disabled()));
     let context = ToolContext::builder()
-        .root(dir.to_owned())
-        .sandbox(Arc::new(Sandbox::disabled()))
+        .workspace(workspace)
         .approver(Arc::new(ReportingApprover::new(sender.clone())))
         .asker(Arc::new(ReportingAsker::new(sender.clone())))
         .reports(sender.clone())
@@ -108,7 +108,7 @@ fn open_stored(dir: &Path, path: PathBuf, script: Vec<Scripted>) -> Opened {
         provider: Arc::new(ScriptedProvider::new(script)),
         model: "scripted".into(),
         system: String::new(),
-        tools: ToolBox::new(standard(&context).unwrap(), context.session_info),
+        tools: ToolBox::new(Standard.tools(&context).unwrap(), context.session_info),
         context_limit: 1000,
     };
     let run = Run {

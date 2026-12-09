@@ -29,6 +29,9 @@ pub enum SessionReport {
     /// The model wants to run a shell command, and the Turn is waiting for the person to decide,
     /// unless a Rebuild puts the question off.
     Approval(ApprovalRequest),
+    /// The model wants to fetch a web page from a host that is not yet an Approved Host, and
+    /// the Turn is waiting for the person to decide, unless a Rebuild puts the question off.
+    HostApproval(HostApprovalRequest),
     /// The model put Questions to the person, and the Turn is waiting for their answers, unless
     /// a Rebuild puts the Questions off.
     Question(QuestionRequest),
@@ -105,6 +108,37 @@ pub struct ApprovalRequest {
     /// Where the person's decision goes. Dropping it unanswered denies the command. Only the
     /// first answer counts, so one sent after a Rebuild put the question off does nothing.
     pub reply: Reply<Verdict>,
+}
+
+/// A question asking the person whether the model may fetch pages from a web host.
+#[derive(Debug, Clone)]
+pub struct HostApprovalRequest {
+    /// The whole URL the model wants, shown so that the person can see what its path and query
+    /// would send.
+    pub url: String,
+    /// The host an approval would cover, never its subdomains.
+    pub host: String,
+    /// Whether the person may approve the host for every Session in the project, rather than
+    /// only this one. A Session with no project cannot.
+    pub can_allow_for_project: bool,
+    /// Where the person's decision goes. Dropping it unanswered refuses the fetch. Only the
+    /// first answer counts, so one sent after a Rebuild put the question off does nothing.
+    pub reply: Reply<HostAnswer>,
+}
+
+/// What became of a question whether the model may fetch from a web host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostAnswer {
+    /// The host becomes an Approved Host for the rest of this Session.
+    AllowForSession,
+    /// The host becomes an Approved Host for every Session in the project.
+    AllowForProject,
+    /// The page may not be fetched, and the model is told so. The next fetch from the host asks
+    /// again.
+    Deny,
+    /// Nobody decided, because a Rebuild put the question off. The call that asked runs again,
+    /// asking again, when its Turn carries on.
+    Defer,
 }
 
 /// The model's Questions to the person, waiting for answers.
