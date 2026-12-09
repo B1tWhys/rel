@@ -754,6 +754,32 @@ fn a_split_panel_further_down_the_tree_gets_a_wider_gap_beside_it() {
 }
 
 #[test]
+fn a_split_panel_two_levels_down_gets_a_wider_gap_still() {
+    let placed = placed(&layout("h[a v[b h[c d]]]"), 320.0);
+    let [(_, a), (_, b), (_, c), (_, d)] = placed[..] else {
+        panic!("four Content Panels should be placed");
+    };
+    let gap = |before: [f32; 4], after: [f32; 4]| after[0] - before[0] - before[2];
+    assert_eq!(gap(a, b), 14.0, "two steps down the tree");
+    assert_eq!(gap(c, d), 10.0, "siblings in the deepest Split Panel");
+}
+
+#[test]
+fn a_tab_panel_showing_a_split_panel_gets_a_wider_gap_beside_it() {
+    let placed = placed(&layout("h[a t[v[b c] d]]"), 320.0);
+    let [(_, a), (_, b), (_, c)] = placed[..] else {
+        panic!("three Content Panels should be placed");
+    };
+    let gap = |before: [f32; 4], after: [f32; 4]| after[0] - before[0] - before[2];
+    assert_eq!(gap(a, b), 14.0, "a Split Panel shown inside the Tab Panel");
+    assert_eq!(
+        b[3], 30.0,
+        "the tab bar leaves the shown child room below it"
+    );
+    assert_eq!(c[1], 70.0, "the Split Panel inside the tab still splits");
+}
+
+#[test]
 fn only_the_tab_on_show_is_placed() {
     let mut layout = layout("h[a t[b c]]");
     let c = showing(&layout, 'c');
