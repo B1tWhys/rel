@@ -25,6 +25,9 @@ pub enum Content {
     CodingDemo(Demo),
     /// A Build Info panel.
     BuildInfo(BuildInfoPanel),
+    /// A Menu Bar, which holds the top-level menus the window would otherwise put in the OS
+    /// menu bar.
+    MenuBar(MenuBarPanel),
 }
 
 /// A Panel Type, as the dropdown at the left end of every Content Panel's bar offers it.
@@ -40,15 +43,19 @@ pub enum PanelType {
     CodingDemo,
     /// The Build Info panel, which shows the build of sstack that is running.
     BuildInfo,
+    /// The Menu Bar, which holds the top-level menus the window would otherwise put in the OS
+    /// menu bar.
+    MenuBar,
 }
 
 impl PanelType {
     /// Every Panel Type, in the order the dropdown lists them.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::SessionsList,
         Self::SessionView,
         Self::CodingDemo,
         Self::BuildInfo,
+        Self::MenuBar,
     ];
 
     /// Returns the name of this Panel Type, as the dropdown and its button show it.
@@ -58,6 +65,7 @@ impl PanelType {
             Self::SessionView => "Session View",
             Self::CodingDemo => "Coding Demo",
             Self::BuildInfo => "Build Info",
+            Self::MenuBar => "Menu Bar",
         }
     }
 }
@@ -124,6 +132,14 @@ pub struct BuildInfoPanel {
     pub menu: Menu,
 }
 
+/// What a Menu Bar keeps for itself. It has no body, only the bar of top-level menus, so all it
+/// keeps is which of those menus is open, and closing the Panel loses it.
+#[derive(Debug, Default)]
+pub struct MenuBarPanel {
+    /// Which top-level menu is open. Only the File menu opens in a Menu Bar for now.
+    pub menu: Menu,
+}
+
 /// What a `CodingDemo` shows under its path box.
 #[derive(Debug, Default, PartialEq)]
 pub enum Shown {
@@ -150,6 +166,11 @@ impl Content {
     /// Creates a Build Info panel with its menu closed.
     pub fn build_info() -> Self {
         Self::BuildInfo(BuildInfoPanel::default())
+    }
+
+    /// Creates a Menu Bar with its menus closed.
+    pub fn menu_bar() -> Self {
+        Self::MenuBar(MenuBarPanel::default())
     }
 
     /// Creates a Session View of the Session with id `session`, with its menu closed.
@@ -180,7 +201,8 @@ impl Content {
             Self::SessionsList(_)
             | Self::EmptySessionView(_)
             | Self::CodingDemo(_)
-            | Self::BuildInfo(_) => None,
+            | Self::BuildInfo(_)
+            | Self::MenuBar(_) => None,
         }
     }
 
@@ -191,7 +213,8 @@ impl Content {
             Self::SessionView(_)
             | Self::EmptySessionView(_)
             | Self::CodingDemo(_)
-            | Self::BuildInfo(_) => None,
+            | Self::BuildInfo(_)
+            | Self::MenuBar(_) => None,
         }
     }
 
@@ -203,7 +226,8 @@ impl Content {
             Self::SessionView(_)
             | Self::EmptySessionView(_)
             | Self::CodingDemo(_)
-            | Self::BuildInfo(_) => None,
+            | Self::BuildInfo(_)
+            | Self::MenuBar(_) => None,
         }
     }
 
@@ -214,7 +238,8 @@ impl Content {
             Self::SessionsList(_)
             | Self::SessionView(_)
             | Self::CodingDemo(_)
-            | Self::BuildInfo(_) => None,
+            | Self::BuildInfo(_)
+            | Self::MenuBar(_) => None,
         }
     }
 
@@ -226,7 +251,8 @@ impl Content {
             Self::SessionsList(_)
             | Self::SessionView(_)
             | Self::CodingDemo(_)
-            | Self::BuildInfo(_) => None,
+            | Self::BuildInfo(_)
+            | Self::MenuBar(_) => None,
         }
     }
 
@@ -237,7 +263,8 @@ impl Content {
             Self::SessionsList(_)
             | Self::SessionView(_)
             | Self::EmptySessionView(_)
-            | Self::BuildInfo(_) => None,
+            | Self::BuildInfo(_)
+            | Self::MenuBar(_) => None,
         }
     }
 
@@ -249,7 +276,8 @@ impl Content {
             Self::SessionsList(_)
             | Self::SessionView(_)
             | Self::EmptySessionView(_)
-            | Self::BuildInfo(_) => None,
+            | Self::BuildInfo(_)
+            | Self::MenuBar(_) => None,
         }
     }
 
@@ -261,6 +289,7 @@ impl Content {
             Self::EmptySessionView(unstarted) => &mut unstarted.menu,
             Self::CodingDemo(demo) => &mut demo.menu,
             Self::BuildInfo(panel) => &mut panel.menu,
+            Self::MenuBar(panel) => &mut panel.menu,
         }
     }
 
@@ -272,6 +301,7 @@ impl Content {
             Self::EmptySessionView(unstarted) => &unstarted.menu,
             Self::CodingDemo(demo) => &demo.menu,
             Self::BuildInfo(panel) => &panel.menu,
+            Self::MenuBar(panel) => &panel.menu,
         }
     }
 
@@ -282,6 +312,7 @@ impl Content {
             Self::SessionView(_) | Self::EmptySessionView(_) => PanelType::SessionView,
             Self::CodingDemo(_) => PanelType::CodingDemo,
             Self::BuildInfo(_) => PanelType::BuildInfo,
+            Self::MenuBar(_) => PanelType::MenuBar,
         }
     }
 

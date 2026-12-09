@@ -60,6 +60,8 @@ pub enum Menu {
     Connections,
     /// The Session menu is open, with a field in place of Rename holding the name typed so far.
     Renaming(String),
+    /// The File menu of a Menu Bar is open, holding the window's top-level actions.
+    File,
 }
 
 /// Something the person did to a menu itself, rather than through it.
@@ -77,6 +79,8 @@ pub enum MenuEvent {
     Rename,
     /// The person changed the name in the field to this.
     RenameEdited(String),
+    /// Opens the File menu of a Menu Bar, or closes it if it is open.
+    File,
 }
 
 impl Menu {
@@ -85,6 +89,8 @@ impl Menu {
     #[must_use]
     pub fn after(self, event: MenuEvent, name: impl FnOnce() -> String) -> Self {
         match (event, self) {
+            (MenuEvent::File, Self::File) => Self::Closed,
+            (MenuEvent::File, _) => Self::File,
             (MenuEvent::Toggle, Self::Closed | Self::PanelTypes | Self::Connections) => {
                 Self::Session
             }
@@ -200,7 +206,6 @@ pub fn session_bar<'a>(
         space::horizontal(),
         connection,
         scratch,
-        copy_layout_button(),
     ]
     .spacing(HALF_SPACING)
     .align_y(Vertical::Center);
@@ -228,7 +233,6 @@ pub fn list_bar(menu: &Menu) -> Element<'static, Message> {
         type_button(PanelType::SessionsList, menu),
         new,
         space::horizontal(),
-        copy_layout_button(),
     ])
 }
 
@@ -238,7 +242,6 @@ pub fn demo_bar(menu: &Menu) -> Element<'static, Message> {
     bar(row![
         type_button(PanelType::CodingDemo, menu),
         space::horizontal(),
-        copy_layout_button(),
     ])
 }
 
@@ -282,15 +285,6 @@ fn type_button(current: PanelType, menu: &Menu) -> Element<'static, Message> {
     )
 }
 
-/// Draws the button that copies a report of the Layout to the clipboard, which every Content
-/// Panel's bar shows at its right end.
-fn copy_layout_button() -> Element<'static, Message> {
-    button("Copy layout")
-        .style(theme::quiet)
-        .on_press(Message::CopyLayout)
-        .into()
-}
-
 /// Draws a button in a bar that opens a part of the menu by sending `message`, drawn as pressed
 /// while that part is `open`.
 fn opener(label: &str, open: bool, message: Message) -> Element<'_, Message> {
@@ -308,7 +302,8 @@ fn opener(label: &str, open: bool, message: Message) -> Element<'_, Message> {
 /// While no menu is open, it is empty space, which keeps its place in the window.
 pub fn dropdown<'a>(menu: &'a Menu, offer: &Offer<'_>) -> Element<'a, Message> {
     match menu {
-        Menu::Closed => space().into(),
+        // A File menu opens only in a Menu Bar, whose dropdown is an overlay of its own.
+        Menu::Closed | Menu::File => space().into(),
         Menu::PanelTypes => panel_types(PanelType::SessionView),
         Menu::Session => session_menu(offer, None),
         Menu::Connections => connections(offer),
@@ -478,35 +473,17 @@ mod tests {
         ui.find(words).expect("the words should be drawn").bounds()
     }
 
-    /// Asserts that `ui` has sent only the message that copies the Layout, from a bar's Copy
-    /// layout button.
-    fn copies_layout(ui: iced_test::Simulator<'_, Message>) {
-        let messages: Vec<_> = ui.into_messages().collect();
-        assert!(
-            matches!(messages.as_slice(), [Message::CopyLayout]),
-            "{messages:?}"
-        );
+    #[test]
+    fn the_file_menu_opens_and_closes() {
+        assert_eq!(after([MenuEvent::File]), Menu::File);
+        assert_eq!(after([MenuEvent::File, MenuEvent::File]), Menu::Closed);
+        assert_eq!(after([MenuEvent::File, MenuEvent::Close]), Menu::Closed);
     }
 
     #[test]
-    fn every_bar_copies_the_layout() {
-        let actions = Actions {
-            interruptible: false,
-            rebuild: RebuildButtons::None,
-            scratch: false,
-        };
-
-        let mut session = iced_test::simulator(session_bar(&Menu::Closed, None, &actions));
-        let _ = session.click("Copy layout").unwrap();
-        copies_layout(session);
-
-        let mut list = iced_test::simulator(list_bar(&Menu::Closed));
-        let _ = list.click("Copy layout").unwrap();
-        copies_layout(list);
-
-        let mut demo = iced_test::simulator(demo_bar(&Menu::Closed));
-        let _ = demo.click("Copy layout").unwrap();
-        copies_layout(demo);
+    fn the_file_menu_is_not_a_session_menu_and_needs_no_view() {
+        assert!(!Menu::File.session_open());
+        assert!(!Menu::File.needs_view());
     }
 
     #[test]

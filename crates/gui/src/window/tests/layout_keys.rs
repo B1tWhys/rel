@@ -29,6 +29,7 @@ fn describe(window: &Window, panel: &Panel<Content>) -> String {
         },
         Node::Content(Content::CodingDemo(_)) => "demo".to_owned(),
         Node::Content(Content::BuildInfo(_)) => "build-info".to_owned(),
+        Node::Content(Content::MenuBar(_)) => "menu-bar".to_owned(),
         Node::Children { kind, children } => {
             let inside: Vec<String> = children
                 .iter()

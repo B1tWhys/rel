@@ -12,6 +12,7 @@ mod input;
 mod keys;
 mod list_cursor;
 mod menu;
+mod menu_bar;
 mod saved_layout;
 mod session;
 mod sessions_list;
@@ -134,6 +135,9 @@ const DEMO_TAB: &str = "Coding Demo";
 
 /// What the tab of a Build Info panel says.
 const BUILD_INFO_TAB: &str = "Build Info";
+
+/// What the tab of a Menu Bar says.
+const MENU_BAR_TAB: &str = "Menu Bar";
 
 /// How often the Sessions List redraws how long each Session has waited.
 const TICK: Duration = Duration::from_secs(1);
@@ -614,7 +618,10 @@ impl Window {
             Message::Answer(answer) => self.on_screen_do(|view| view.answer(answer)),
             Message::OpenLink(uri) => self.open_link(&uri),
             Message::Copy(words) => clipboard::write(words),
-            Message::CopyLayout => self.copy_layout(),
+            Message::CopyLayout => {
+                self.close_menus();
+                self.copy_layout()
+            }
             Message::ToggleTool(index) => self.on_screen_do(|view| view.toggle_tool(index)),
             message @ (Message::Choose { .. }
             | Message::Write { .. }
@@ -629,7 +636,10 @@ impl Window {
             }
             Message::RebuildMain => self.command("/rebuild"),
             Message::RebuildWorktree => self.command("/rebuild --worktree"),
-            Message::CloseRequested => self.close(),
+            Message::CloseRequested => {
+                self.close_menus();
+                self.close()
+            }
             Message::Menu(event) => self.menu_event(event),
             Message::ChangePanelType(panel_type) => self.change_panel_type(panel_type),
             Message::DemoPath(path) => self.demo_do(|demo| demo.path = path),
@@ -672,7 +682,10 @@ impl Window {
                 Some(&self.views[self.position(&viewing.session)?].prompt)
             }
             Content::EmptySessionView(unstarted) => Some(&unstarted.prompt),
-            Content::SessionsList(_) | Content::CodingDemo(_) | Content::BuildInfo(_) => None,
+            Content::SessionsList(_)
+            | Content::CodingDemo(_)
+            | Content::BuildInfo(_)
+            | Content::MenuBar(_) => None,
         }
     }
 
@@ -871,6 +884,7 @@ impl Window {
             PanelType::SessionView => self.unstarted_content(Place::Worktree),
             PanelType::CodingDemo => Content::coding_demo(),
             PanelType::BuildInfo => Content::build_info(),
+            PanelType::MenuBar => Content::menu_bar(),
         };
         if let Some(shown) = self.layout.content_mut(panel) {
             *shown = content;
@@ -978,21 +992,27 @@ impl Window {
             .as_deref()
             .and_then(|id| self.build_info_session_link(id));
         let panels = self.layout.contents().into_iter().map(|(panel, content)| {
+            let menu_bar = matches!(&content, Content::MenuBar(_));
             let drawn = match content {
                 Content::SessionsList(listed) => sessions_list::view(self.listing(), listed, panel),
                 Content::SessionView(viewing) => self.session_view(panel, viewing),
                 Content::EmptySessionView(unstarted) => self.empty_session_view(panel, unstarted),
                 Content::CodingDemo(demo) => coding_demo::view(demo),
                 Content::BuildInfo(panel) => build_info::view(panel, build_session.as_ref()),
+                Content::MenuBar(_) => menu_bar::view(),
             };
-            let drawn = container(drawn)
-                .style(crate::theme::content_panel)
-                .padding(PANEL_PADDING)
-                .width(Fill)
-                .height(Fill)
-                .clip(true);
-            let within =
-                Element::from(drawn).map(move |message| Message::In(panel, Box::new(message)));
+            let drawn: Element<'_, Message> = if menu_bar {
+                drawn
+            } else {
+                container(drawn)
+                    .style(crate::theme::content_panel)
+                    .padding(PANEL_PADDING)
+                    .width(Fill)
+                    .height(Fill)
+                    .clip(true)
+                    .into()
+            };
+            let within = drawn.map(move |message| Message::In(panel, Box::new(message)));
             let focusing = mouse_area(within).on_press(Message::FocusClose(panel));
             (panel, focusing.into())
         });
@@ -1069,6 +1089,7 @@ impl Window {
             Some(Content::EmptySessionView(_)) => NEW_SESSION_TAB.to_owned(),
             Some(Content::CodingDemo(_)) => DEMO_TAB.to_owned(),
             Some(Content::BuildInfo(_)) => BUILD_INFO_TAB.to_owned(),
+            Some(Content::MenuBar(_)) => MENU_BAR_TAB.to_owned(),
             _ => SESSIONS_TAB.to_owned(),
         }
     }

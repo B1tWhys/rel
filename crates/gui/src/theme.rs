@@ -7,10 +7,11 @@
 // Colors are written as the hex codes color pickers show, so they can be pasted in and out.
 #![expect(clippy::unreadable_literal)]
 
+use iced::overlay::menu;
 use iced::theme::Palette;
 use iced::theme::palette::{Pair, deviate, mix};
-use iced::widget::{button, container, scrollable, text};
-use iced::{Border, Color, Theme, color};
+use iced::widget::{button, container, pick_list, scrollable, text};
+use iced::{Border, Color, Shadow, Theme, color};
 use sstack::protocol::SpanKind;
 
 /// The window's background, near black.
@@ -221,6 +222,45 @@ pub fn quiet(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+/// Returns the style of a Menu Bar's pick list in its `status`, which matches the quiet buttons
+/// of the other bars. Its text and handle use the ordinary text color, and its placeholder is
+/// muted.
+pub fn menu_bar_pick_list(_theme: &Theme, status: pick_list::Status) -> pick_list::Style {
+    let hovered = matches!(
+        status,
+        pick_list::Status::Hovered | pick_list::Status::Opened { is_hovered: true }
+    );
+    let color = if hovered {
+        deviate(SURFACE, HOVER_LIFT)
+    } else {
+        SURFACE
+    };
+    let pair = Pair::new(color, TEXT);
+    pick_list::Style {
+        text_color: pair.text,
+        placeholder_color: muted_color(),
+        handle_color: pair.text,
+        background: pair.color.into(),
+        border: Border::default().rounded(CORNER_RADIUS),
+    }
+}
+
+/// Returns the style of the File menu's overlay, which matches [`menu()`].
+pub fn menu_overlay(_theme: &Theme) -> menu::Style {
+    let pair = Pair::new(SURFACE, TEXT);
+    menu::Style {
+        background: pair.color.into(),
+        border: Border::default()
+            .rounded(CORNER_RADIUS)
+            .width(1)
+            .color(PRIMARY),
+        text_color: pair.text,
+        selected_text_color: TEXT,
+        selected_background: PRIMARY.into(),
+        shadow: Shadow::default(),
+    }
+}
+
 /// Returns the style of a Scratch Session's row in the sidebar, whose background sits between the
 /// panel and main colors so it stands apart from other rows.
 pub fn scratch(theme: &Theme, status: button::Status) -> button::Style {
@@ -303,6 +343,26 @@ mod tests {
             assert_eq!(code(untabled), TEXT, "{untabled:?}");
         }
         assert_ne!(code(SpanKind::String), code(SpanKind::Type));
+    }
+
+    #[test]
+    fn the_menu_bars_pick_list_and_file_menu_use_the_panel_colors() {
+        let theme = theme();
+
+        let active = menu_bar_pick_list(&theme, pick_list::Status::Active);
+        assert_eq!(active.background, SURFACE.into());
+        assert_eq!(active.text_color, TEXT);
+        assert_eq!(active.placeholder_color, muted_color());
+        assert_eq!(active.border.color, Color::TRANSPARENT);
+
+        let hovered = menu_bar_pick_list(&theme, pick_list::Status::Hovered);
+        assert_eq!(hovered.background, deviate(SURFACE, HOVER_LIFT).into());
+
+        let menu = menu_overlay(&theme);
+        assert_eq!(menu.background, SURFACE.into());
+        assert_eq!(menu.border.color, PRIMARY);
+        assert_eq!(menu.text_color, TEXT);
+        assert_eq!(menu.selected_background, PRIMARY.into());
     }
 
     #[test]

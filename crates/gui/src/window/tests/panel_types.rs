@@ -203,6 +203,29 @@ async fn a_content_panel_changed_to_build_info_shows_the_build_info_panel() {
 }
 
 #[tokio::test]
+async fn a_content_panel_changed_to_menu_bar_becomes_a_menu_bar() {
+    let (_dir, mut window) = window(vec![]);
+    let list = list(&window);
+
+    change(&mut window, list, PanelType::MenuBar);
+
+    assert_eq!(shape(&window), "h[menu-bar* 1]");
+}
+
+#[tokio::test]
+async fn the_file_menu_opens_and_closes_in_a_menu_bar() {
+    let (_dir, mut window) = window(vec![]);
+    let menu_bar = list(&window);
+    change(&mut window, menu_bar, PanelType::MenuBar);
+
+    let _ = from(&mut window, menu_bar, Message::Menu(MenuEvent::File));
+    assert_eq!(menu_of(&window, menu_bar), Menu::File);
+
+    let _ = from(&mut window, menu_bar, Message::Menu(MenuEvent::File));
+    assert_eq!(menu_of(&window, menu_bar), Menu::Closed);
+}
+
+#[tokio::test]
 async fn a_panel_type_chosen_from_the_dropdown_changes_the_content_panel() {
     let (_dir, mut window) = window(vec![]);
     window.layout.close(list(&window));

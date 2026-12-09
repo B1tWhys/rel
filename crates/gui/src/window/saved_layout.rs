@@ -34,7 +34,7 @@ const FILE_NAME: &str = "gui-layout.json";
 
 /// The shape of the file this build reads and writes. A file of any other version is ignored as
 /// if it were missing, so a change to the shape of the file must change this too.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// What a Content Panel keeps in the saved Layout, which is enough for it to come back as it
 /// was: its Panel Type, with the Session a Session View shows, or where and on which Connection
@@ -64,6 +64,8 @@ pub enum SavedContent {
     },
     /// A Build Info panel.
     BuildInfo,
+    /// A Menu Bar.
+    MenuBar,
 }
 
 /// How the file names where the Session of an Empty Session View will work, since core's
@@ -122,6 +124,7 @@ impl SavedContent {
                 path: demo.path.clone(),
             },
             Content::BuildInfo(_) => Self::BuildInfo,
+            Content::MenuBar(_) => Self::MenuBar,
         }
     }
 
@@ -147,6 +150,7 @@ impl SavedContent {
                 ..Demo::default()
             })),
             Self::BuildInfo => Some(Content::build_info()),
+            Self::MenuBar => Some(Content::menu_bar()),
         }
     }
 }
