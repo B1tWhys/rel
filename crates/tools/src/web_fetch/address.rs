@@ -4,6 +4,7 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
+use ipnet::Ipv4Net;
 use reqwest::Url;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use tokio::net::lookup_host;
@@ -106,14 +107,33 @@ fn is_public(address: IpAddr) -> bool {
     }
 }
 
+/// Shared address space for carrier-grade NAT, which the standard library has no stable test for.
+const SHARED: Ipv4Net = Ipv4Net::new_assert(Ipv4Addr::new(100, 64, 0, 0), 10);
+
+/// The tests for an IPv4 address that is not on the public internet: this machine, a private
+/// network, a link, or no particular host.
+const NOT_PUBLIC_V4: [fn(&Ipv4Addr) -> bool; 7] = [
+    is_shared,
+    Ipv4Addr::is_loopback,
+    Ipv4Addr::is_private,
+    Ipv4Addr::is_link_local,
+    Ipv4Addr::is_unspecified,
+    Ipv4Addr::is_broadcast,
+    Ipv4Addr::is_multicast,
+];
+
 /// Returns whether the IPv4 `address` is on the public internet.
 fn is_public_v4(address: Ipv4Addr) -> bool {
-    // 100.64.0.0/10 is shared address space for carrier-grade NAT, which the standard library has
-    // no test for.
-    let shared = address.octets()[0] == 100 && address.octets()[1] & 0xc0 == 64;
-    let local = address.is_loopback() || address.is_private() || address.is_link_local();
-    let nowhere = address.is_unspecified() || address.is_broadcast() || address.is_multicast();
-    !(shared || local || nowhere)
+    !NOT_PUBLIC_V4.iter().any(|test| test(&address))
+}
+
+/// Returns whether `address` is in the shared address space for carrier-grade NAT.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "it sits in NOT_PUBLIC_V4 beside the standard library's tests, which take a reference"
+)]
+fn is_shared(address: &Ipv4Addr) -> bool {
+    SHARED.contains(address)
 }
 
 /// Returns whether the IPv6 `address`, which is not an IPv4 address in disguise, is on the
@@ -186,6 +206,7 @@ mod tests {
             "192.168.1.1",
             "169.254.169.254",
             "100.64.0.1",
+            "100.127.255.255",
             "0.0.0.0",
             "255.255.255.255",
             "224.0.0.1",
@@ -201,6 +222,8 @@ mod tests {
         let allowed = [
             "1.1.1.1",
             "93.184.216.34",
+            "100.63.255.255",
+            "100.128.0.1",
             "2606:4700::1111",
             "::ffff:1.1.1.1",
         ];

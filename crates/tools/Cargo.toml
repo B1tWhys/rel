@@ -8,6 +8,7 @@ async-trait = "0.1"
 bon = "3"
 dom_smoothie = "0.20.0"
 htmd = "0.7.0"
+ipnet = "2"
 ignore = "0.4"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls"] }

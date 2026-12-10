@@ -5061,6 +5061,7 @@ dependencies = [
  "dom_smoothie",
  "htmd",
  "ignore",
+ "ipnet",
  "regex",
  "rel",
  "reqwest",
