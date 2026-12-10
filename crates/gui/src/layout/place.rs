@@ -75,6 +75,9 @@ pub(super) struct Placer<'a, C> {
     layout: &'a Layout<C>,
     /// The room the Layout fills.
     room: Room,
+    /// The Panel placement starts from: the outermost Panel, or the full-screen one. Missing
+    /// only while the Layout is empty, when there is nothing to place.
+    outermost: Option<PanelId>,
     /// Where the Panels placed so far go, each Split Panel and Tab Panel before the Panels
     /// inside it. A Tab Panel fills the room of its tab bar and of the child on show.
     pub(super) placed: Vec<Placed>,
@@ -97,10 +100,10 @@ impl<C> Placer<'_, C> {
     }
 
     /// Places the children of the Split Panel `panel` one after another across the room inside its
-    /// bounds, each with its share of what the gaps between them leave. The outermost Split Panel
-    /// takes no inner padding, so its children reach the edges the window already pads.
+    /// bounds, each with its share of what the gaps between them leave. The Panel that placement
+    /// starts from is not inset, so its children reach the edges the window already pads.
     fn share(&mut self, panel: &Panel<C>, area: Rect) {
-        let inside = if self.layout.is_outermost(panel.id()) {
+        let inside = if self.outermost == Some(panel.id()) {
             area
         } else {
             self.inside(area)
@@ -183,12 +186,14 @@ impl<C> Layout<C> {
         focused.map(|placed| placed.rect)
     }
 
-    /// Returns whether the Panel `id` is on show: it is in the Layout, and no Tab Panel around
-    /// it shows another of its tabs.
+    /// Returns whether the Panel `id` is on show: it is inside the Panel placement starts from,
+    /// and no Tab Panel around it there shows another of its tabs.
     #[must_use]
     pub fn on_show(&self, id: PanelId) -> bool {
-        let root = self.root.as_ref();
-        let Some((root, path)) = root.and_then(|root| Some((root, root.path_to(id)?))) else {
+        let Some(root) = self.shown_root() else {
+            return false;
+        };
+        let Some(path) = root.path_to(id) else {
             return false;
         };
         (0..path.len()).all(|depth| {
@@ -197,15 +202,24 @@ impl<C> Layout<C> {
         })
     }
 
+    /// Returns the Panel placement starts from: the full-screen Panel, or the outermost one.
+    fn shown_root(&self) -> Option<&Panel<C>> {
+        let id = self
+            .fullscreen
+            .or_else(|| self.root.as_ref().map(Panel::id))?;
+        self.panel(id)
+    }
+
     /// Returns where every Panel on show, and every tab bar, goes when the Layout fills `room`.
     pub(super) fn placer(&self, room: Room) -> Placer<'_, C> {
         let mut placer = Placer {
             layout: self,
             room,
+            outermost: self.shown_root().map(Panel::id),
             placed: Vec::new(),
             bars: Vec::new(),
         };
-        if let Some(root) = &self.root {
+        if let Some(root) = self.shown_root() {
             placer.put(root, room.area);
         }
         placer

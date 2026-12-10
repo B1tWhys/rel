@@ -10,7 +10,7 @@ fn a_report_holds_the_layout_the_room_and_the_placements() {
     let report = layout.report(room(320.0), |letter| *letter);
     let json = serde_json::to_value(report).unwrap();
 
-    assert_eq!(json["version"], json!(2));
+    assert_eq!(json["version"], json!(3));
     assert_eq!(json["room"]["area"]["width"], json!(320.0));
     assert_eq!(json["room"]["gap"], json!(10.0));
     assert_eq!(json["room"]["inset"], json!(5.0));
@@ -41,6 +41,19 @@ fn a_report_keeps_the_place_of_a_waiting_tab_panel_that_saving_drops() {
     // tree alone does not keep the one-child exception.
     let saved: Saved<char> = serde_json::from_value(json["layout"].clone()).unwrap();
     assert_eq!(tree(&Layout::restored(saved, Some)), "a*");
+}
+
+#[test]
+fn a_report_keeps_the_place_of_a_fullscreen_panel_that_saving_drops() {
+    let mut layout = layout("h[a v[b c*]]");
+    layout.toggle_fullscreen();
+
+    let report = layout.report(room(320.0), |letter| *letter);
+    let json = serde_json::to_value(report).unwrap();
+
+    assert_eq!(json["fullscreen"], json!([1, 1]));
+    let saved: Saved<char> = serde_json::from_value(json["layout"].clone()).unwrap();
+    assert_eq!(tree(&Layout::restored(saved, Some)), "h[a v[b c*]]");
 }
 
 #[test]

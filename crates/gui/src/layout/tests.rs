@@ -774,6 +774,89 @@ fn only_the_tab_on_show_is_placed() {
     assert_eq!(letters, ['a', 'b', 'c']);
 }
 
+#[test]
+fn fullscreen_expands_the_focused_panel_and_keeps_it_in_the_tree() {
+    let mut layout = layout("h[a v[b c*]]");
+    layout.toggle_fullscreen();
+    assert_eq!(layout.fullscreen, Some(showing(&layout, 'c')));
+    assert_eq!(tree(&layout), "h[a v[b c*]]");
+    assert_eq!(placed(&layout, 210.0), [('c', [0.0, 0.0, 210.0, 100.0])]);
+    assert_eq!(bars(&layout, 210.0), []);
+
+    layout.toggle_fullscreen();
+    assert_eq!(layout.fullscreen, None);
+    assert_eq!(
+        placed(&layout, 210.0),
+        [
+            ('a', [0.0, 0.0, 100.0, 100.0]),
+            ('b', [115.0, 5.0, 90.0, 40.0]),
+            ('c', [115.0, 55.0, 90.0, 40.0]),
+        ]
+    );
+}
+
+#[test]
+fn fullscreen_on_a_split_panel_shows_its_children_across_the_window() {
+    let mut layout = layout("h[a v[b c*]]");
+    let split = layout.parent(showing(&layout, 'b')).unwrap().id();
+    layout.focus_parent();
+    layout.toggle_fullscreen();
+    assert_eq!(layout.fullscreen, Some(split));
+    assert_eq!(tree(&layout), "h[a v[b c]*]");
+    assert_eq!(
+        placed(&layout, 210.0),
+        [
+            ('b', [0.0, 0.0, 210.0, 45.0]),
+            ('c', [0.0, 55.0, 210.0, 45.0]),
+        ]
+    );
+    assert!(!layout.on_show(showing(&layout, 'a')));
+    assert!(layout.on_show(showing(&layout, 'b')));
+    assert!(layout.on_show(showing(&layout, 'c')));
+}
+
+#[test]
+fn fullscreen_on_a_tab_panel_keeps_its_tab_bar() {
+    let mut layout = layout("h[a t[b c*]]");
+    layout.focus_parent();
+    layout.toggle_fullscreen();
+    assert_eq!(placed(&layout, 210.0), [('c', [0.0, 30.0, 210.0, 70.0])]);
+    assert_eq!(
+        bars(&layout, 210.0),
+        [("bc".into(), [0.0, 0.0, 210.0, 20.0])]
+    );
+}
+
+#[test]
+fn focus_leaving_a_fullscreen_panel_puts_it_back() {
+    let mut layout = layout("h[a v[b c*]]");
+    layout.toggle_fullscreen();
+
+    layout.focus_toward(Left);
+
+    assert_eq!(layout.fullscreen, None);
+    assert_eq!(tree(&layout), "h[a* v[b c]]");
+}
+
+#[test]
+fn closing_a_fullscreen_panel_puts_the_layout_back() {
+    let mut layout = layout("h[a v[b c*]]");
+    layout.toggle_fullscreen();
+
+    layout.close(showing(&layout, 'c'));
+
+    assert_eq!(layout.fullscreen, None);
+    assert_eq!(tree(&layout), "h[a v[b*]]");
+}
+
+#[test]
+fn nothing_can_be_fullscreen_in_an_empty_layout() {
+    let mut layout = Layout::<char>::new();
+    layout.toggle_fullscreen();
+    assert_eq!(layout.fullscreen, None);
+    assert_eq!(tree(&layout), "empty");
+}
+
 /// Returns where the tab bars of `layout` on show go in the [`room`] of a window `width` logical
 /// pixels wide, as [`edges`] gives them, each with the letters of its tabs.
 fn bars(layout: &Layout<char>, width: f32) -> Vec<(String, [f32; 4])> {

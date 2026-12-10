@@ -8,6 +8,7 @@
 
 mod edit;
 mod focus;
+mod fullscreen;
 mod moving;
 mod place;
 mod report;
@@ -190,6 +191,9 @@ pub struct Layout<C> {
     /// The Tab Panel that is kept although it has a single child, because the person has just
     /// made it and has yet to open a second Panel in it.
     waiting: Option<PanelId>,
+    /// The Panel shown full-screen, kept in its place in the tree and only drawn expanded until
+    /// full-screen ends.
+    fullscreen: Option<PanelId>,
     /// The number the next new Panel is told apart by.
     next_id: u64,
 }
@@ -209,6 +213,7 @@ impl<C> Layout<C> {
             focused: None,
             recency: Vec::new(),
             waiting: None,
+            fullscreen: None,
             next_id: 0,
         }
     }

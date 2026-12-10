@@ -732,6 +732,7 @@ impl Window {
             LayoutKey::Arrange(kind) => layout.arrange(kind),
             LayoutKey::ToggleSplit => layout.toggle_split(),
             LayoutKey::FocusParent => layout.focus_parent(),
+            LayoutKey::ToggleFullscreen => layout.toggle_fullscreen(),
             LayoutKey::Close => close_focused(layout),
         });
         self.keyboard_to_focused()

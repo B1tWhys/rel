@@ -35,6 +35,8 @@ pub enum LayoutKey {
     ToggleSplit,
     /// Focus for the Panel around the focused Panel: A.
     FocusParent,
+    /// The focused Panel expanded to fill the window and put back again: F.
+    ToggleFullscreen,
     /// The focused Panel closed with everything inside it, which leaves every Session open:
     /// Command-W on macOS and Control-W elsewhere, or Option-Shift-Q on macOS and Alt-Shift-Q
     /// elsewhere.
@@ -160,6 +162,7 @@ fn unshifted(letter: char) -> Option<LayoutKey> {
         't' => Some(LayoutKey::Arrange(Kind::Tabs)),
         'e' => Some(LayoutKey::ToggleSplit),
         'a' => Some(LayoutKey::FocusParent),
+        'f' => Some(LayoutKey::ToggleFullscreen),
         letter => direction(letter).map(LayoutKey::Focus),
     }
 }
@@ -253,7 +256,7 @@ mod tests {
     use super::*;
 
     /// Every Layout key: its letter, whether Shift is held, and what it asks for.
-    const LAYOUT_KEYS: [(&str, bool, LayoutKey); 14] = [
+    const LAYOUT_KEYS: [(&str, bool, LayoutKey); 15] = [
         ("h", false, LayoutKey::Focus(Direction::Left)),
         ("j", false, LayoutKey::Focus(Direction::Down)),
         ("k", false, LayoutKey::Focus(Direction::Up)),
@@ -267,6 +270,7 @@ mod tests {
         ("t", false, LayoutKey::Arrange(Kind::Tabs)),
         ("e", false, LayoutKey::ToggleSplit),
         ("a", false, LayoutKey::FocusParent),
+        ("f", false, LayoutKey::ToggleFullscreen),
         ("q", true, LayoutKey::Close),
     ];
 

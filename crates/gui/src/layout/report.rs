@@ -12,7 +12,7 @@ use super::{Layout, Placed, Rect, Room, Saved};
 
 /// The shape of a report, which changes when a report's fields change. A reader treats a report
 /// of any other version as unreadable.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// A rectangle as a report keeps it, since [`Rect`] has no saved form of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -96,6 +96,9 @@ pub struct LayoutReport<S> {
     /// nothing if no Tab Panel waits. The saved form drops a waiting Tab Panel, so the report
     /// keeps its place here.
     waiting: Option<Vec<usize>>,
+    /// The way from the outermost Panel down to the full-screen Panel, or nothing if no Panel is
+    /// full-screen. The saved form drops full-screen, so the report keeps its place here.
+    fullscreen: Option<Vec<usize>>,
     /// The room the Layout was placed in.
     room: ReportRoom,
     /// Where each Content Panel on show went.
@@ -115,6 +118,9 @@ impl<C> Layout<C> {
         let waiting = self
             .waiting
             .and_then(|id| self.root.as_ref().and_then(|root| root.path_to(id)));
+        let fullscreen = self
+            .fullscreen
+            .and_then(|id| self.root.as_ref().and_then(|root| root.path_to(id)));
         let placed = self.place(room).into_iter().map(ReportPlaced::of).collect();
         let tab_bars = self
             .tab_bars(room)
@@ -126,6 +132,7 @@ impl<C> Layout<C> {
             version: VERSION,
             layout: self.saved(save),
             waiting,
+            fullscreen,
             room: ReportRoom::of(room),
             placed,
             tab_bars,

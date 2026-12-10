@@ -48,6 +48,9 @@ impl<C> Layout<C> {
         if self.focused.is_none_or(|id| self.panel(id).is_none()) {
             self.focused = self.recency.first().copied();
         }
+        if self.fullscreen.is_some_and(|id| self.panel(id).is_none()) {
+            self.fullscreen = None;
+        }
     }
 
     /// Forgets the Tab Panel waiting for a second child once it has one, once focus has left it,

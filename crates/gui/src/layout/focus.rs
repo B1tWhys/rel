@@ -42,6 +42,7 @@ impl<C> Layout<C> {
         if self.is_outermost(id) && !panel.children().is_empty() {
             return;
         }
+        self.keep_fullscreen_with_focus(id);
         self.focused = Some(id);
         self.touch(id);
         self.tidy();

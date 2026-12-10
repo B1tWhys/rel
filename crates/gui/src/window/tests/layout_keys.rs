@@ -170,6 +170,28 @@ async fn a_layout_key_from_a_prompt_acts_on_the_focused_panel_not_on_the_prompts
     assert_eq!(shape(&window), "h[list 1* 2]");
 }
 
+#[tokio::test]
+async fn option_f_fullscreens_the_focused_panel_and_puts_it_back() {
+    let (_dir, mut window) = two_sessions();
+    let option_f = press(Key::Character("f".into()), Modifiers::ALT);
+    let area = euclid::rect(0.0, 0.0, 1000.0, 700.0);
+    let before = window.layout.place(room(area));
+
+    heard(&mut window, option_f.clone());
+
+    assert_eq!(shape(&window), "h[list 1 2*]");
+    let shown = window.layout.place(room(area));
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].id, window.panel_of("2").unwrap());
+    assert_eq!(shown[0].rect, area);
+    assert!(window.layout.on_show(window.panel_of("2").unwrap()));
+    assert!(!window.layout.on_show(window.panel_of("1").unwrap()));
+
+    heard(&mut window, option_f);
+
+    assert_eq!(window.layout.place(room(area)), before);
+}
+
 /// Returns a press of the letter `letter` with `modifiers` held, as iced reports one: with
 /// Option held on macOS, the character typed is another.
 fn letter(letter: &str, modifiers: Modifiers) -> iced::Event {
