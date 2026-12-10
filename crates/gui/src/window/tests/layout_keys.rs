@@ -112,7 +112,7 @@ async fn closing_the_focused_panel_closes_everything_inside_it_and_no_session() 
     assert_eq!(window.views.len(), 2);
 
     pressed(&mut window, [LayoutKey::FocusParent, LayoutKey::Close]);
-    assert_eq!(shape(&window), "list*");
+    assert_eq!(shape(&window), "h[list*]");
     assert_eq!(window.views.len(), 2);
     pressed(&mut window, [LayoutKey::Close, LayoutKey::FocusParent]);
     assert_eq!(shape(&window), "empty");
@@ -125,7 +125,7 @@ async fn a_session_whose_view_was_closed_keeps_running_and_opens_again_from_the_
     let _ = send(&mut window, "go");
 
     pressed(&mut window, [LayoutKey::Close]);
-    assert_eq!(shape(&window), "list*");
+    assert_eq!(shape(&window), "h[list*]");
     assert!(window.views[0].state().in_turn());
     let _ = until_turn_ends_on(&mut window, &mut reports).await;
     let row = window.views[0].row(std::time::SystemTime::now());
@@ -264,7 +264,7 @@ async fn command_w_closes_the_focused_session_view_or_sessions_list_and_no_sessi
     assert_eq!(window.key_route(), KeyRoute::List);
     heard(&mut window, command_w());
 
-    assert_eq!(shape(&window), "1*");
+    assert_eq!(shape(&window), "h[1*]");
     assert_eq!(window.views.len(), 2);
 }
 
@@ -290,7 +290,7 @@ async fn command_w_pressed_in_vim_input_closes_the_panel() {
 
     heard(&mut window, command_w());
 
-    assert_eq!(shape(&window), "list*");
+    assert_eq!(shape(&window), "h[list*]");
     assert_eq!(window.views.len(), 1);
 }
 
@@ -307,7 +307,7 @@ async fn option_shift_q_closes_the_focused_panel_wherever_it_is_pressed() {
 
     let _ = send(&mut window, "/vim");
     heard(&mut window, option_shift_q.clone());
-    assert_eq!(shape(&window), "list*");
+    assert_eq!(shape(&window), "h[list*]");
 
     heard(&mut window, option_shift_q);
     assert_eq!(shape(&window), "empty");

@@ -2,8 +2,8 @@
 //!
 //! A tree is written on one line. A letter is a Content Panel showing that letter. `h[...]` and
 //! `v[...]` are horizontal and vertical Split Panels and `t[...]` is a Tab Panel, around their
-//! children. `*` follows the focused Panel and `?` follows a Panel waiting for a second child.
-//! An empty Layout is `empty`.
+//! children. `*` follows the focused Panel and `?` follows a Tab Panel waiting for a second
+//! child. An empty Layout is `empty`.
 
 use std::iter::Peekable;
 use std::str::Chars;
@@ -186,18 +186,18 @@ fn closing_a_panel_gives_focus_to_the_sibling_that_had_it_last() {
 }
 
 #[test]
-fn closing_the_only_other_child_replaces_the_panel_around_it_with_what_is_left() {
+fn closing_the_only_other_child_leaves_the_split_with_what_is_left() {
     assert_eq!(
         after("h[a v[b c*]]", |layout| {
             layout.close(showing(layout, 'c'));
         }),
-        "h[a b*]"
+        "h[a v[b*]]"
     );
     assert_eq!(
         after("h[a* b]", |layout| {
             layout.close(showing(layout, 'a'));
         }),
-        "b*"
+        "h[b*]"
     );
 }
 
@@ -216,7 +216,7 @@ fn closing_a_panel_closes_everything_inside_it() {
     let mut layout = layout("h[a v[b t[c d]]*]");
     let focused = layout.focused().unwrap();
     assert_eq!(layout.close(focused), ['b', 'c', 'd']);
-    assert_eq!(tree(&layout), "a*");
+    assert_eq!(tree(&layout), "h[a*]");
 }
 
 #[test]
@@ -236,53 +236,53 @@ fn closing_a_panel_that_is_not_there_changes_nothing() {
 }
 
 #[test]
-fn focus_falls_to_a_content_panel_when_its_panel_is_replaced_by_its_child() {
+fn focus_stays_on_a_split_left_with_one_child() {
     assert_eq!(
         after("h[a v[b c]*]", |layout| {
             layout.close(showing(layout, 'c'));
         }),
-        "h[a* b]"
+        "h[a v[b]*]"
     );
 }
 
 #[test]
-fn a_split_waits_around_the_focused_panel_for_the_next_one() {
+fn a_split_goes_around_the_focused_panel_for_the_next_one() {
     let mut layout = layout("h[a b*]");
     layout.split(Axis::Vertical);
-    assert_eq!(tree(&layout), "h[a v[b*]?]");
+    assert_eq!(tree(&layout), "h[a v[b*]]");
     layout.open('c', None);
     assert_eq!(tree(&layout), "h[a v[b c*]]");
 }
 
 #[test]
-fn a_split_goes_again_when_focus_leaves_it_first() {
+fn a_split_stays_when_focus_leaves_it() {
     let mut layout = layout("h[a b*]");
     layout.split(Axis::Vertical);
     layout.focus_toward(Left);
-    assert_eq!(tree(&layout), "h[a* b]");
+    assert_eq!(tree(&layout), "h[a* v[b]]");
 }
 
 #[test]
-fn a_split_stays_while_focus_is_on_it() {
+fn a_split_can_take_focus_with_one_child() {
     let mut layout = layout("h[a b*]");
     layout.split(Axis::Vertical);
     layout.focus_parent();
-    assert_eq!(tree(&layout), "h[a v[b]*?]");
+    assert_eq!(tree(&layout), "h[a v[b]*]");
 }
 
 #[test]
-fn splitting_again_changes_the_waiting_split_instead_of_adding_another() {
+fn splitting_again_changes_the_split_instead_of_adding_another() {
     let mut layout = layout("h[a b*]");
     layout.split(Axis::Vertical);
     layout.split(Axis::Horizontal);
-    assert_eq!(tree(&layout), "h[a h[b*]?]");
+    assert_eq!(tree(&layout), "h[a h[b*]]");
 }
 
 #[test]
 fn the_only_panel_can_be_split() {
     let mut layout = layout("a");
     layout.split(Axis::Vertical);
-    assert_eq!(tree(&layout), "v[a*]?");
+    assert_eq!(tree(&layout), "v[a*]");
     layout.open('b', None);
     assert_eq!(tree(&layout), "v[a b*]");
 }
@@ -551,7 +551,7 @@ fn a_panel_leaves_the_panel_around_it_to_land_beside_it() {
     );
     assert_eq!(
         after("h[a v[b* c]]", |layout| layout.move_toward(Left)),
-        "h[a b* c]"
+        "h[a b* v[c]]"
     );
 }
 
@@ -559,19 +559,19 @@ fn a_panel_leaves_the_panel_around_it_to_land_beside_it() {
 fn a_panel_leaves_a_nested_parent_one_level_at_a_time() {
     assert_eq!(
         after("h[a h[h[b* c] d] e]", |layout| layout.move_toward(Left)),
-        "h[a h[b* c d] e]"
+        "h[a h[b* h[c] d] e]"
     );
     assert_eq!(
         after("h[a h[h[b c*] d] e]", |layout| layout.move_toward(Right)),
-        "h[a h[b c* d] e]"
+        "h[a h[h[b] c* d] e]"
     );
     assert_eq!(
         after("v[a v[v[b* c] d] e]", |layout| layout.move_toward(Up)),
-        "v[a v[b* c d] e]"
+        "v[a v[b* v[c] d] e]"
     );
     assert_eq!(
         after("v[a v[v[b c*] d] e]", |layout| layout.move_toward(Down)),
-        "v[a v[b c* d] e]"
+        "v[a v[v[b] c* d] e]"
     );
 }
 
@@ -591,7 +591,7 @@ fn a_panel_with_nothing_that_way_takes_the_edge_of_the_window() {
     );
     assert_eq!(
         after("h[a* b]", |layout| layout.move_toward(Down)),
-        "v[b a*]"
+        "v[h[b] a*]"
     );
 }
 
@@ -622,7 +622,7 @@ fn the_outermost_panel_does_not_move() {
 }
 
 #[test]
-fn moving_out_of_a_waiting_split_removes_it() {
+fn moving_out_of_a_split_empties_it_and_removes_it() {
     let mut layout = layout("h[a b*]");
     layout.split(Axis::Vertical);
     layout.move_toward(Left);
@@ -721,7 +721,7 @@ fn the_panel_that_takes_focus_when_another_closes_comes_on_show() {
         layout.focus(showing(&layout, letter));
     }
     layout.close(showing(&layout, 'b'));
-    assert_eq!(tree(&layout), "t[a* c]");
+    assert_eq!(tree(&layout), "t[v[a*] c]");
     assert!(layout.on_show(showing(&layout, 'a')));
     assert!(!layout.on_show(showing(&layout, 'c')));
 }
@@ -950,14 +950,14 @@ fn a_new_panel_takes_as_much_room_as_the_panel_it_opens_beside() {
 }
 
 #[test]
-fn a_panel_keeps_its_share_when_a_split_goes_around_it_and_comes_off_again() {
+fn a_panel_keeps_the_share_of_the_split_around_it_after_its_sibling_closes() {
     let mut layout = layout("h[a b*]");
     layout.set_share(showing(&layout, 'b'), 3.0);
     layout.split(Axis::Vertical);
     let c = layout.open('c', None);
     assert_eq!(placed(&layout, 410.0)[0], ('a', [0.0, 0.0, 100.0, 100.0]));
     layout.close(c);
-    assert_eq!(placed(&layout, 410.0)[1], ('b', [110.0, 0.0, 300.0, 100.0]));
+    assert_eq!(placed(&layout, 410.0)[1], ('b', [115.0, 5.0, 290.0, 90.0]));
 }
 
 /// Returns the letters of the two Panels on either side of the border of `layout` under the

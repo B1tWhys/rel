@@ -237,7 +237,7 @@ async fn a_panel_type_chosen_from_the_dropdown_changes_the_content_panel() {
         let _ = ui.click("Sessions List").unwrap();
     });
 
-    assert_eq!(shape(&window), "list*");
+    assert_eq!(shape(&window), "h[list*]");
 }
 
 #[tokio::test]

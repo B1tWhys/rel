@@ -28,19 +28,19 @@ fn a_report_holds_the_layout_the_room_and_the_placements() {
 }
 
 #[test]
-fn a_report_keeps_the_place_of_a_waiting_panel_that_saving_drops() {
-    let mut layout = layout("h[a b*]");
-    layout.split(Axis::Vertical);
-    assert_eq!(tree(&layout), "h[a v[b*]?]");
+fn a_report_keeps_the_place_of_a_waiting_tab_panel_that_saving_drops() {
+    let mut layout = layout("a");
+    layout.arrange(Kind::Tabs);
+    assert_eq!(tree(&layout), "t[a*]?");
 
     let report = layout.report(room(320.0), |letter| *letter);
     let json = serde_json::to_value(report).unwrap();
 
-    assert_eq!(json["waiting"], json!([1]));
-    // The saved tree inside the report has the waiting Split Panel as an ordinary one, so the
+    assert_eq!(json["waiting"], json!([]));
+    // The saved tree inside the report has the waiting Tab Panel as an ordinary one, so the
     // tree alone does not keep the one-child exception.
     let saved: Saved<char> = serde_json::from_value(json["layout"].clone()).unwrap();
-    assert_eq!(tree(&Layout::restored(saved, Some)), "h[a b*]");
+    assert_eq!(tree(&Layout::restored(saved, Some)), "a*");
 }
 
 #[test]

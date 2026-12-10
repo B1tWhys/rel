@@ -189,7 +189,7 @@ async fn a_session_view_of_a_session_no_longer_stored_is_left_out_and_its_parent
 
     let (window, _) = launch(dir.path(), &["1"], None);
 
-    assert_eq!(shape(&window), "h[list 1*]");
+    assert_eq!(shape(&window), "h[list v[1*]]");
 }
 
 #[tokio::test]

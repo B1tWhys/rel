@@ -423,7 +423,7 @@ async fn command_w_closes_the_session_view_and_archives_nothing() {
 
     assert_eq!(done.borrow().archived.len(), 0);
     assert_eq!(listed(&window), ["1"]);
-    assert_eq!(super::layout_keys::shape(&window), "list*");
+    assert_eq!(super::layout_keys::shape(&window), "h[list*]");
 }
 
 #[tokio::test]

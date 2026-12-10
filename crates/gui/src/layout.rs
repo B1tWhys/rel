@@ -166,13 +166,13 @@ impl<C> Panel<C> {
 ///         `-- Content Panel
 /// ```
 ///
-/// A Split Panel or Tab Panel with no children is removed, and one with a single child is
-/// replaced by that child. The exception is the Panel that [`Layout::split`] or
-/// [`Layout::arrange`] has just put around the focused Panel, which waits for a second child
-/// until focus leaves it:
+/// A Split Panel or Tab Panel with no children is removed. A Split Panel with a single child
+/// stays, until it is empty. A Tab Panel with a single child is replaced by that child, except a
+/// Tab Panel that [`Layout::arrange`] has just put around the focused Panel, which waits for a
+/// second child until focus leaves it:
 ///
 /// ```text
-///              split / arrange
+///              arrange as tabs
 ///   settled ---------------------> waiting (one child)
 ///      ^                              |
 ///      |  a second child opens in it  |
@@ -187,8 +187,8 @@ pub struct Layout<C> {
     focused: Option<PanelId>,
     /// Every Content Panel, starting with the one that had focus last.
     recency: Vec<PanelId>,
-    /// The Panel that is kept although it has a single child, because the person has just made
-    /// it and has yet to open a second Panel in it.
+    /// The Tab Panel that is kept although it has a single child, because the person has just
+    /// made it and has yet to open a second Panel in it.
     waiting: Option<PanelId>,
     /// The number the next new Panel is told apart by.
     next_id: u64,

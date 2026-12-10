@@ -2,9 +2,9 @@
 //!
 //! A report holds what a reader needs to see the tree and to reproduce where each Panel went: the
 //! saved form of the tree, the room it was placed in, and the rectangles that placing it
-//! produced. The saved form drops a Panel that waits for a second child, so the report keeps that
-//! Panel's place as a path through the tree. A report is made to be pasted into a bug report, not
-//! to restore a Layout.
+//! produced. The saved form drops a Tab Panel that waits for a second child, so the report keeps
+//! that Panel's place as a path through the tree. A report is made to be pasted into a bug report,
+//! not to restore a Layout.
 
 use serde::{Deserialize, Serialize};
 
@@ -92,9 +92,9 @@ pub struct LayoutReport<S> {
     version: u32,
     /// The Layout as it is saved between runs, with what each Content Panel shows as `S`.
     layout: Saved<S>,
-    /// The way from the outermost Panel down to the Panel that waits for a second child, or
-    /// nothing if no Panel waits. The saved form drops a waiting Panel, so the report keeps its
-    /// place here.
+    /// The way from the outermost Panel down to the Tab Panel that waits for a second child, or
+    /// nothing if no Tab Panel waits. The saved form drops a waiting Tab Panel, so the report
+    /// keeps its place here.
     waiting: Option<Vec<usize>>,
     /// The room the Layout was placed in.
     room: ReportRoom,
@@ -108,8 +108,8 @@ pub struct LayoutReport<S> {
 
 impl<C> Layout<C> {
     /// Returns this Layout in the form a bug report pastes, placed in `room`, with `save` giving
-    /// what each Content Panel shows. The report holds the saved tree, the Panel that waits for a
-    /// second child if there is one, and the rectangles that placing the Layout produced.
+    /// what each Content Panel shows. The report holds the saved tree, the Tab Panel that waits
+    /// for a second child if there is one, and the rectangles that placing the Layout produced.
     #[must_use]
     pub fn report<S>(&self, room: Room, save: impl Fn(&C) -> S) -> LayoutReport<S> {
         let waiting = self

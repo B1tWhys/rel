@@ -67,8 +67,7 @@ impl<C> Layout<C> {
 
     /// Prepares the focused Panel to share its place with the next Panel opened beside it, along
     /// `axis`, as i3's `split` does. A Split Panel with that one child goes around it, and the
-    /// person sees no change until the next Panel opens. If focus leaves first, the Split Panel
-    /// goes again.
+    /// person sees no change until the next Panel opens. The Split Panel stays until it is empty.
     pub fn split(&mut self, axis: Axis) {
         let around = self.focused.and_then(|id| self.parent(id));
         let alone = around
@@ -79,7 +78,8 @@ impl<C> Layout<C> {
 
     /// Makes the Panel around the focused Panel a Split Panel or a Tab Panel as `kind` says,
     /// keeping its children, as i3's `layout` does. If the focused Panel is the outermost, a
-    /// Panel of `kind` goes around it, to wait for a second child as after [`Layout::split`].
+    /// Panel of `kind` goes around it; a Split Panel stays until it is empty, and a Tab Panel
+    /// waits for a second child until focus leaves it.
     pub fn arrange(&mut self, kind: Kind) {
         let around = self.focused.and_then(|id| self.parent(id));
         self.give_kind(around.map(Panel::id), kind);
@@ -97,11 +97,16 @@ impl<C> Layout<C> {
     }
 
     /// Makes `around` a Panel of `kind`, or, if there is no `around`, puts a new Panel of `kind`
-    /// around the focused Panel to wait for a second child.
+    /// around the focused Panel. A new Tab Panel waits for a second child until focus leaves it;
+    /// a new Split Panel stays until it is empty.
     fn give_kind(&mut self, around: Option<PanelId>, kind: Kind) {
-        match around {
-            Some(around) => self.set_kind(around, kind),
-            None => self.waiting = self.focused.and_then(|id| self.wrap(id, kind)),
+        if let Some(around) = around {
+            self.set_kind(around, kind);
+        } else {
+            let around = self.focused.and_then(|id| self.wrap(id, kind));
+            if kind == Kind::Tabs {
+                self.waiting = around;
+            }
         }
         self.tidy();
     }

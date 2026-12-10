@@ -320,7 +320,7 @@ async fn closing_an_empty_session_view_loses_its_draft_and_creates_nothing() {
     }
 
     let _ = window.update(Message::Layout(LayoutKey::Close));
-    assert_eq!(shape(&window), "list*");
+    assert_eq!(shape(&window), "h[list*]");
     let _ = window.update(Message::NewSession);
 
     assert_eq!(unstarted_ref(&window).prompt.draft().text, "");
@@ -398,7 +398,7 @@ async fn a_click_on_a_session_in_an_empty_session_view_shows_it_there() {
         let _ = ui.click("session 2").unwrap();
     });
 
-    assert_eq!(shape(&window), "2*");
+    assert_eq!(shape(&window), "h[2*]");
 }
 
 #[tokio::test]

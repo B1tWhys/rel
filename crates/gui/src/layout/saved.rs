@@ -3,10 +3,11 @@
 //! What is saved is what the person arranged: the tree, each Panel's share of the room, which
 //! Panel has focus, and which Content Panels had focus last, which decides the tab each Tab
 //! Panel shows. Panels are saved without their [`PanelId`]s, and a restored Layout gives them
-//! new ones. A Panel waiting for a second child is saved as an ordinary Panel, so it is replaced
-//! by its child on restore like any other Panel with one child. What each Content Panel shows is
-//! saved in a form the caller chooses, which is also where it decides which Content Panels
-//! still have something to show.
+//! new ones. A Tab Panel waiting for a second child is saved as an ordinary Tab Panel, so it is
+//! replaced by its child on restore like any other Tab Panel with one child. A Split Panel with
+//! one child is saved and comes back as it was. What each Content Panel shows is saved in a form
+//! the caller chooses, which is also where it decides which Content Panels still have something
+//! to show.
 
 use serde::{Deserialize, Serialize};
 
@@ -164,9 +165,9 @@ impl<C> Layout<C> {
     ///
     /// A Content Panel that `restore` gives nothing for is left out, and the Layout is then put
     /// in order as after a close: a Split Panel or Tab Panel left with no children is dropped,
-    /// and one left with a single child is replaced by it. A saved Layout that a person edited
-    /// by hand is put in order the same way, and focus that leads nowhere goes to the Content
-    /// Panel that had focus last.
+    /// and a Tab Panel left with a single child is replaced by it. A Split Panel left with a
+    /// single child stays. A saved Layout that a person edited by hand is put in order the same
+    /// way, and focus that leads nowhere goes to the Content Panel that had focus last.
     pub fn restored<S>(saved: Saved<S>, mut restore: impl FnMut(S) -> Option<C>) -> Self {
         let Saved {
             root,

@@ -95,12 +95,12 @@ fn focus_on_the_outermost_panel_comes_back_on_a_content_panel_inside_it() {
 }
 
 #[test]
-fn a_panel_waiting_for_a_second_child_comes_back_as_its_child() {
+fn a_split_panel_with_one_child_comes_back_as_it_was() {
     let mut layout = layout("h[a* b]");
     layout.split(Axis::Vertical);
-    assert_eq!(tree(&layout), "h[v[a*]? b]");
+    assert_eq!(tree(&layout), "h[v[a*] b]");
 
-    assert_eq!(tree(&round_trip(&layout)), "h[a* b]");
+    assert_eq!(tree(&round_trip(&layout)), "h[v[a*] b]");
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn a_layout_is_saved_in_a_form_a_person_can_read() {
 fn a_content_panel_left_out_is_closed_and_its_parent_tidied() {
     let layout = layout("h[a v[b c] t[d e*]]");
 
-    assert_eq!(tree(&restored_without(&layout, "b")), "h[a c t[d e*]]");
+    assert_eq!(tree(&restored_without(&layout, "b")), "h[a v[c] t[d e*]]");
     assert_eq!(tree(&restored_without(&layout, "de")), "h[a* v[b c]]");
     assert_eq!(tree(&restored_without(&layout, "abcde")), "empty");
 }
