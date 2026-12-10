@@ -73,6 +73,9 @@ pub struct Handlers<Message> {
     /// Sent when the person answers an open question about a shell command, with the answer they
     /// chose.
     pub answer: fn(ApprovalAnswer) -> Message,
+    /// Sent when the person asks to try a landing by Rebuilding the Session's worktree, as the
+    /// Rebuild worktree button does.
+    pub try_it: fn() -> Message,
     /// Sent when the person clicks a link in a reply, with the link's address.
     pub open: fn(String) -> Message,
     /// Sent when the person presses the copy button beside a part of the transcript, with the
@@ -620,42 +623,42 @@ fn copyable<'a, Message: Clone + 'a>(
 impl Approving {
     /// Draws the open question: why the person is asked, what exactly would happen, as the
     /// whole command or URL, and the buttons that send the answer the person chose. Only the
-    /// choices the asker offers have buttons.
+    /// choices the asker offers have buttons. A question from the tool that lands a Session's
+    /// commits also offers to try it by Rebuilding the worktree, which `handlers.try_it` sends.
     fn view<'a, Message: Clone + 'a>(
         &'a self,
-        answer: fn(ApprovalAnswer) -> Message,
+        handlers: &Handlers<Message>,
+        landing: bool,
     ) -> Element<'a, Message> {
-        let choice = |label, chosen| button(label).on_press(answer(chosen)).into();
-        let (heading, shown, choices): (Option<String>, &str, Vec<Element<'a, Message>>) =
-            match self {
-                Self::Command {
+        let (heading, shown, choices) = match self {
+            Self::Command {
+                command,
+                note,
+                can_run_in_sandbox,
+            } => Self::command_question(
+                handlers,
+                &CommandQuestion {
                     command,
-                    note,
-                    can_run_in_sandbox,
-                } => {
-                    let mut choices = vec![choice("Allow", ApprovalAnswer::Allow)];
-                    if *can_run_in_sandbox {
-                        choices.push(choice("Run in sandbox", ApprovalAnswer::RunInSandbox));
-                    }
-                    (note.clone(), command, choices)
-                }
-                Self::Fetch {
+                    note: note.as_deref(),
+                    can_run_in_sandbox: *can_run_in_sandbox,
+                    landing,
+                },
+            ),
+            Self::Fetch {
+                url,
+                host,
+                can_allow_for_project,
+            } => Self::fetch_question(
+                handlers,
+                &FetchQuestion {
                     url,
                     host,
-                    can_allow_for_project,
-                } => {
-                    let mut choices = vec![choice("Allow for this Session", ApprovalAnswer::Allow)];
-                    if *can_allow_for_project {
-                        choices.push(choice(
-                            "Allow for this project",
-                            ApprovalAnswer::AllowForProject,
-                        ));
-                    }
-                    (Some(format!("Fetch from {host}?")), url, choices)
-                }
-            };
+                    can_allow_for_project: *can_allow_for_project,
+                },
+            ),
+        };
         let mut choices = choices;
-        choices.push(choice("Deny", ApprovalAnswer::Deny));
+        choices.push(choice(handlers, "Deny", ApprovalAnswer::Deny));
         column![]
             .push(heading.map(text))
             .push(text(shown).font(Font::MONOSPACE))
@@ -663,6 +666,84 @@ impl Approving {
             .spacing(SPACING)
             .into()
     }
+
+    /// Returns the heading, the command, and the answer buttons that come before Deny in the
+    /// question about running a command.
+    fn command_question<'a, Message: Clone + 'a>(
+        handlers: &Handlers<Message>,
+        question: &CommandQuestion<'a>,
+    ) -> (Option<String>, &'a str, Vec<Element<'a, Message>>) {
+        let mut choices = vec![choice(handlers, "Allow", ApprovalAnswer::Allow)];
+        if question.can_run_in_sandbox {
+            choices.push(choice(
+                handlers,
+                "Run in sandbox",
+                ApprovalAnswer::RunInSandbox,
+            ));
+        }
+        if question.landing {
+            choices.push(button("Try it").on_press((handlers.try_it)()).into());
+        }
+        (question.note.map(str::to_owned), question.command, choices)
+    }
+
+    /// Returns the heading, the URL, and the answer buttons that come before Deny in the
+    /// question about fetching from a host.
+    fn fetch_question<'a, Message: Clone + 'a>(
+        handlers: &Handlers<Message>,
+        question: &FetchQuestion<'a>,
+    ) -> (Option<String>, &'a str, Vec<Element<'a, Message>>) {
+        let mut choices = vec![choice(
+            handlers,
+            "Allow for this Session",
+            ApprovalAnswer::Allow,
+        )];
+        if question.can_allow_for_project {
+            choices.push(choice(
+                handlers,
+                "Allow for this project",
+                ApprovalAnswer::AllowForProject,
+            ));
+        }
+        (
+            Some(format!("Fetch from {}?", question.host)),
+            question.url,
+            choices,
+        )
+    }
+}
+
+/// The fields of an open question about running a command, grouped because drawing them
+/// together needs them all at once.
+struct CommandQuestion<'a> {
+    /// The command, exactly as it would run.
+    command: &'a str,
+    /// Why the person is asked, if the asker said.
+    note: Option<&'a str>,
+    /// Whether the person may choose to run the command in the Sandbox instead.
+    can_run_in_sandbox: bool,
+    /// Whether the command is the tool that lands a Session's commits.
+    landing: bool,
+}
+
+/// The fields of an open question about fetching from a host, grouped because drawing them
+/// together needs them all at once.
+struct FetchQuestion<'a> {
+    /// The whole URL, whose path and query show what the fetch would send.
+    url: &'a str,
+    /// The host an approval would cover.
+    host: &'a str,
+    /// Whether the person may approve the host for every Session in the project.
+    can_allow_for_project: bool,
+}
+
+/// Returns the button that answers an open question about a tool call with `chosen`.
+fn choice<'a, Message: Clone + 'a>(
+    handlers: &Handlers<Message>,
+    label: &'static str,
+    chosen: ApprovalAnswer,
+) -> Element<'a, Message> {
+    button(label).on_press((handlers.answer)(chosen)).into()
 }
 
 impl Decision {
@@ -725,7 +806,7 @@ impl<'a> ToolCall<'a> {
             .approval
             .filter(|approval| approval.decision == Decision::Open)
         {
-            drawn = drawn.push(open.asked.view(handlers.answer));
+            drawn = drawn.push(open.asked.view(handlers, self.call.name == "land"));
         }
         container(drawn)
             .padding(SPACING)

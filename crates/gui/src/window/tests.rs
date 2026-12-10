@@ -1142,6 +1142,7 @@ async fn the_window_asks_about_a_shell_command_with_its_note() {
     for shown in [HOST_NOTE, "touch ran", "Allow", "Deny"] {
         assert!(ui.find(shown).is_ok(), "{shown} should be shown");
     }
+    assert!(ui.find("Try it").is_err(), "only a landing offers a try");
     let open = asked_bash("touch ran", Decision::Open, false);
     assert_eq!(blocks(&window).last(), Some(&open));
 }
@@ -1295,6 +1296,42 @@ async fn pressing_run_in_sandbox_answers_the_question() {
 
     assert_eq!(answer.try_recv(), Ok(Verdict::RunInSandbox));
     assert_eq!(window.view_ref().state(), SessionState::Idle);
+}
+
+#[tokio::test]
+async fn a_landing_question_offers_to_try_the_worktree() {
+    let (_dir, mut window) = window(vec![]);
+    let call = ToolCallSummary {
+        name: "land".into(),
+        input: "{}".into(),
+    };
+    let _ = window.update(Message::Report(
+        "1".into(),
+        SessionReport::Agent(AgentEvent::ToolStarted(call)),
+    ));
+
+    let (reply, _answer) = Reply::new();
+    let request = ApprovalRequest {
+        command: "land session/1 onto main".into(),
+        note: None,
+        can_run_in_sandbox: false,
+        reply,
+    };
+    let _ = window.update(Message::Report(
+        "1".into(),
+        SessionReport::Approval(request),
+    ));
+
+    let mut ui = simulator(window.view());
+    assert!(ui.find("Try it").is_ok());
+    let _ = ui.click("Try it").unwrap();
+    let pressed = said(ui.into_messages());
+    assert!(
+        pressed
+            .iter()
+            .any(|message| matches!(message, Message::RebuildWorktree)),
+        "{pressed:?}"
+    );
 }
 
 /// Has `window` show a `web_fetch` call of `https://docs.rs/?q=1` and ask whether it may fetch

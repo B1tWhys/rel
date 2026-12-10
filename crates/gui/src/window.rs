@@ -1131,6 +1131,7 @@ impl Window {
         };
         let handlers = Handlers {
             answer: Message::Answer,
+            try_it: || Message::RebuildWorktree,
             open: Message::OpenLink,
             copy: Message::Copy,
             toggle_tool: Message::ToggleTool,
