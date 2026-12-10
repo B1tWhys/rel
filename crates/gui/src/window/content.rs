@@ -2,6 +2,8 @@
 //! from the Session it shows. What belongs to a Session whether or not a Panel shows it is in
 //! `session`.
 
+use std::fmt;
+
 use iced::widget::Id;
 use rel::open_session::Place;
 use rel::protocol::CodeLine;
@@ -46,6 +48,12 @@ pub enum PanelType {
     /// The Menu Bar, which holds the top-level menus the window would otherwise put in the OS
     /// menu bar.
     MenuBar,
+}
+
+impl fmt::Display for PanelType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
 }
 
 impl PanelType {
@@ -136,7 +144,7 @@ pub struct BuildInfoPanel {
 /// keeps is which of those menus is open, and closing the Panel loses it.
 #[derive(Debug, Default)]
 pub struct MenuBarPanel {
-    /// Which top-level menu is open. Only the File menu opens in a Menu Bar for now.
+    /// Which part of the menu is open: the list of Panel Types, or the File menu.
     pub menu: Menu,
 }
 
