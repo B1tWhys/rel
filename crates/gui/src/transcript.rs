@@ -12,7 +12,7 @@ mod reply;
 use std::collections::HashMap;
 
 use iced::alignment::Vertical;
-use iced::widget::{Space, Text, button, column, container, hover, row, text};
+use iced::widget::{Text, button, column, container, hover, row, text};
 use iced::{Element, Fill, Font};
 use lucide_icons::Icon;
 use rel::protocol::{AgentEvent, Question, Replayed, SessionReport, ToolCallSummary, TurnEnd};
@@ -54,9 +54,9 @@ const COPY_ICON_SIZE: f32 = 14.0;
 /// The room around the copy button's icon, in logical pixels.
 const COPY_PADDING: f32 = 1.0;
 
-/// How wide the room kept beside every part of the transcript for its copy button is, in logical
-/// pixels, so that the button never covers the text.
-const COPY_WIDTH: f32 = 20.0;
+/// How far the copy button sits from the top right corner of its block, in logical pixels, so
+/// that it does not touch the edge.
+const COPY_INSET: f32 = 4.0;
 
 /// The Session as it unfolds in the window: what the Session held when it opened, what the
 /// person sent, what the model thought and replied, the tools it called and the questions about
@@ -299,9 +299,9 @@ impl Transcript {
 
     /// Draws the transcript, one block under another, with the model's replies formatted as
     /// Markdown. What the person said stands in a panel, and what the model thought or said on its
-    /// way to an answer is smaller and muted, so that its answers stand out. A copy button shows
-    /// beside each block the pointer is over, except the model's Questions. What the person
-    /// presses in it sends what `handlers` says.
+    /// way to an answer is smaller and muted, so that its answers stand out. A copy button appears
+    /// at the right edge of each block the pointer is over, over the text, except the model's
+    /// Questions. What the person presses in it sends what `handlers` says.
     pub fn view<'a, Message: Clone + 'a>(
         &'a self,
         handlers: &Handlers<Message>,
@@ -593,15 +593,14 @@ impl Block {
     }
 }
 
-/// Draws `drawn` with room beside it for a copy button, which shows while the pointer is over it
-/// and sends what `copy` makes of `words`. Without `words` the room stays empty, so that every
-/// part of the transcript lines up.
+/// Draws `drawn` with a copy button overlaid at its right edge while the pointer is over it,
+/// which sends what `copy` makes of `words`. Without `words`, nothing is overlaid.
 fn copyable<'a, Message: Clone + 'a>(
     drawn: Element<'a, Message>,
     words: Option<&'a str>,
     copy: fn(String) -> Message,
 ) -> Element<'a, Message> {
-    let base = row![container(drawn).width(Fill), Space::new().width(COPY_WIDTH)].width(Fill);
+    let base = container(drawn).width(Fill).clip(true);
     let Some(words) = words else {
         return base.into();
     };
@@ -610,7 +609,12 @@ fn copyable<'a, Message: Clone + 'a>(
         .padding(COPY_PADDING)
         .style(button::text)
         .on_press_with(move || copy(words.to_owned()));
-    hover(base, container(hint(press, "Copy")).align_right(Fill))
+    hover(
+        base,
+        container(hint(press, "Copy"))
+            .align_right(Fill)
+            .padding(COPY_INSET),
+    )
 }
 
 impl Approving {

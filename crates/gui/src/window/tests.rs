@@ -1601,6 +1601,30 @@ async fn the_copy_button_beside_a_reply_copies_its_markdown() {
 }
 
 #[tokio::test]
+async fn the_copy_button_sits_clear_of_the_transcripts_scrollbar() {
+    let (_dir, mut window) = window(vec![]);
+    let _ = happened(&mut window, [AgentEvent::Text("line\n\n".repeat(200))]);
+    let mut ui = simulator(window.view());
+
+    let transcript = ui
+        .find(iced::advanced::widget::Id::from(TRANSCRIPT))
+        .expect("the transcript should be drawn");
+    let icon = char::from(lucide_icons::Icon::Copy).to_string();
+    let copy = ui
+        .find(icon.as_str())
+        .expect("the copy button should be drawn");
+
+    let copy_right = copy.bounds().x + copy.bounds().width;
+    let transcript_right = transcript.bounds().x + transcript.bounds().width;
+    assert!(
+        copy_right + SPACING <= transcript_right,
+        "the copy button should sit clear of the scrollbar: copy={:?}, transcript={:?}",
+        copy.bounds(),
+        transcript.bounds()
+    );
+}
+
+#[tokio::test]
 async fn copying_puts_the_text_on_the_clipboard() {
     let (_dir, mut window) = window(vec![]);
 

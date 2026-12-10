@@ -184,7 +184,9 @@ pub fn rows(listing: Listing, cursor: Option<usize>) -> Scrollable<'static, Mess
         let at = Some(index);
         row.view(at == on_screen, at == cursor)
     });
-    scrollable(Column::with_children(listed).spacing(ROW_GAP)).style(theme::scrollbar)
+    scrollable(Column::with_children(listed).spacing(ROW_GAP))
+        .style(theme::scrollbar)
+        .spacing(SPACING)
 }
 
 /// Returns `age` in the largest whole unit that suits it.

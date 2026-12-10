@@ -104,6 +104,7 @@ fn facts(
             .spacing(FACT_SPACING)
             .padding(FACT_SPACING),
     )
+    .spacing(SPACING)
     .width(Fill)
     .height(Fill)
     .into()

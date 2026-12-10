@@ -1142,6 +1142,7 @@ impl Window {
         };
         let transcript = scrollable(view.transcript.view(&handlers))
             .style(crate::theme::scrollbar)
+            .spacing(SPACING)
             .id(Part::Transcript.id(panel))
             .on_scroll(|viewport| Message::Scrolled {
                 at_end: at_end(&viewport),
