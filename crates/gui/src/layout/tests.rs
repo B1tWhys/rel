@@ -97,6 +97,26 @@ fn showing(layout: &Layout<char>, letter: char) -> PanelId {
     layout.recent(|shown| *shown == letter).unwrap()
 }
 
+/// Returns the size preference of `letter` in the tests of reflowing a Split Panel: `l` prefers
+/// a width, `m` prefers a height, and every other letter has no preference.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "it is the preference callback the Layout methods take"
+)]
+fn preferred(letter: &char) -> SizePreference {
+    match letter {
+        'l' => SizePreference {
+            width: Some(260.0),
+            height: None,
+        },
+        'm' => SizePreference {
+            width: None,
+            height: Some(30.0),
+        },
+        _ => SizePreference::NONE,
+    }
+}
+
 /// Returns the tree that `before` becomes once `change` is made to it.
 fn after(before: &str, change: impl FnOnce(&mut Layout<char>)) -> String {
     let mut layout = layout(before);
@@ -647,7 +667,13 @@ fn room(width: f32) -> Room {
 /// logical pixels wide: for each, the letter it shows and its left edge, top edge, width and
 /// height.
 fn placed(layout: &Layout<char>, width: f32) -> Vec<(char, [f32; 4])> {
-    let placed = layout.place(room(width)).into_iter();
+    placed_in(layout, room(width))
+}
+
+/// Returns where the Content Panels of `layout` on show go in `room`: for each, the letter it
+/// shows and its left edge, top edge, width and height.
+fn placed_in(layout: &Layout<char>, room: Room) -> Vec<(char, [f32; 4])> {
+    let placed = layout.place(room).into_iter();
     placed
         .map(|Placed { id, rect }| (*layout.content(id).unwrap(), edges(rect)))
         .collect()
@@ -1054,6 +1080,120 @@ fn a_panel_keeps_the_share_of_the_split_around_it_after_its_sibling_closes() {
     assert_eq!(placed(&layout, 410.0)[0], ('a', [0.0, 0.0, 100.0, 100.0]));
     layout.close(c);
     assert_eq!(placed(&layout, 410.0)[1], ('b', [115.0, 5.0, 290.0, 90.0]));
+}
+
+#[test]
+fn a_preferred_panel_opened_into_a_split_takes_its_preferred_length() {
+    let mut layout = layout("h[a b]");
+    let opened = layout.open('l', Some(showing(&layout, 'a')));
+    layout.reflow_around(opened, Reflow::new(room(1010.0), &preferred));
+    assert_eq!(
+        placed(&layout, 1010.0),
+        [
+            ('a', [0.0, 0.0, 365.0, 100.0]),
+            ('l', [375.0, 0.0, 260.0, 100.0]),
+            ('b', [645.0, 0.0, 365.0, 100.0]),
+        ]
+    );
+}
+
+#[test]
+fn a_preferred_height_applies_in_a_vertical_split() {
+    let mut layout = layout("v[a b]");
+    let opened = layout.open('m', Some(showing(&layout, 'a')));
+    let tall = Room {
+        area: euclid::rect(0.0, 0.0, 100.0, 300.0),
+        gap: 10.0,
+        inset: 5.0,
+        tab_bar: TAB_BAR,
+    };
+    layout.reflow_around(opened, Reflow::new(tall, &preferred));
+    assert_eq!(
+        placed_in(&layout, tall),
+        [
+            ('a', [0.0, 0.0, 100.0, 125.0]),
+            ('m', [0.0, 135.0, 100.0, 30.0]),
+            ('b', [0.0, 175.0, 100.0, 125.0]),
+        ]
+    );
+}
+
+#[test]
+fn a_preferred_panel_does_not_grow_past_its_preference_when_a_sibling_closes() {
+    let mut layout = layout("h[a b]");
+    let opened = layout.open('l', Some(showing(&layout, 'a')));
+    layout.reflow_around(opened, Reflow::new(room(1010.0), &preferred));
+    layout.close_in_room(showing(&layout, 'b'), Reflow::new(room(1010.0), &preferred));
+    assert_eq!(
+        placed(&layout, 1010.0),
+        [
+            ('a', [0.0, 0.0, 740.0, 100.0]),
+            ('l', [750.0, 0.0, 260.0, 100.0]),
+        ]
+    );
+}
+
+#[test]
+fn a_preferred_panel_fills_a_split_when_its_last_sibling_closes() {
+    let mut layout = layout("h[l b]");
+    layout.reflow_around(showing(&layout, 'l'), Reflow::new(room(1010.0), &preferred));
+    layout.close_in_room(showing(&layout, 'b'), Reflow::new(room(1010.0), &preferred));
+    assert_eq!(placed(&layout, 1010.0), [('l', [0.0, 0.0, 1010.0, 100.0])]);
+}
+
+#[test]
+fn a_panel_wider_than_its_preference_keeps_its_room_when_a_sibling_closes() {
+    let mut layout = layout("h[l a b]");
+    layout.set_share(showing(&layout, 'l'), 2.0);
+    layout.set_share(showing(&layout, 'a'), 1.0);
+    layout.set_share(showing(&layout, 'b'), 1.0);
+    layout.close_in_room(showing(&layout, 'b'), Reflow::new(room(1010.0), &preferred));
+    assert_eq!(
+        placed(&layout, 1010.0),
+        [
+            ('l', [0.0, 0.0, 495.0, 100.0]),
+            ('a', [505.0, 0.0, 505.0, 100.0]),
+        ]
+    );
+}
+
+#[test]
+fn a_preferred_panel_in_a_split_of_four_reflows_after_a_close() {
+    let mut layout = layout("h[l a b c]");
+    layout.close_in_room(showing(&layout, 'c'), Reflow::new(room(1010.0), &preferred));
+    assert_eq!(
+        placed(&layout, 1010.0),
+        [
+            ('l', [0.0, 0.0, 260.0, 100.0]),
+            ('a', [270.0, 0.0, 365.0, 100.0]),
+            ('b', [645.0, 0.0, 365.0, 100.0]),
+        ]
+    );
+}
+
+#[test]
+fn a_preferred_panel_in_a_nested_split_takes_its_length_inside_the_inset() {
+    let mut layout = layout("h[a v[m c]]");
+    layout.reflow_around(showing(&layout, 'm'), Reflow::new(room(200.0), &preferred));
+    assert_eq!(
+        placed(&layout, 200.0),
+        [
+            ('a', [0.0, 0.0, 95.0, 100.0]),
+            ('m', [110.0, 5.0, 85.0, 30.0]),
+            ('c', [110.0, 45.0, 85.0, 50.0]),
+        ]
+    );
+}
+
+#[test]
+fn moving_within_a_split_reflows_it_with_the_preferences_intact() {
+    let mut layout = layout("h[l a b*]");
+    layout.reflow_around(showing(&layout, 'l'), Reflow::new(room(1010.0), &preferred));
+    layout.move_toward_in_room(Left, Reflow::new(room(1010.0), &preferred));
+    let placed = placed(&layout, 1010.0);
+    assert_eq!(placed[0], ('l', [0.0, 0.0, 260.0, 100.0]));
+    assert_eq!(placed[1], ('b', [270.0, 0.0, 365.0, 100.0]));
+    assert_eq!(placed[2], ('a', [645.0, 0.0, 365.0, 100.0]));
 }
 
 /// Returns the letters of the two Panels on either side of the border of `layout` under the

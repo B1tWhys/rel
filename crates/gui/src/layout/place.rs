@@ -69,6 +69,17 @@ impl Span {
     }
 }
 
+/// Returns the room inside `area` where the children of a Split Panel go, inset from every edge
+/// by `inset`.
+fn inside(area: Rect, inset: f32) -> Rect {
+    rect(
+        area.origin.x + inset,
+        area.origin.y + inset,
+        (area.size.width - 2.0 * inset).max(0.0),
+        (area.size.height - 2.0 * inset).max(0.0),
+    )
+}
+
 /// The work of placing a Layout's Panels, and the Panels placed so far.
 pub(super) struct Placer<'a, C> {
     /// The Layout being placed, which knows which tab of a Tab Panel is on show.
@@ -124,13 +135,7 @@ impl<C> Placer<'_, C> {
     /// Returns the room inside the Split Panel's `area` bounds where its children go, inset from
     /// every edge by [`Room::inset`].
     fn inside(&self, area: Rect) -> Rect {
-        let inset = self.room.inset;
-        rect(
-            area.origin.x + inset,
-            area.origin.y + inset,
-            (area.size.width - 2.0 * inset).max(0.0),
-            (area.size.height - 2.0 * inset).max(0.0),
-        )
+        inside(area, self.room.inset)
     }
 
     /// Places the tab bar of the Tab Panel `panel` across the top of `area`, and the child on
@@ -208,6 +213,34 @@ impl<C> Layout<C> {
             .fullscreen
             .or_else(|| self.root.as_ref().map(Panel::id))?;
         self.panel(id)
+    }
+
+    /// Returns the axis of the Split Panel `id`, and the length its children share along that
+    /// axis when the Layout fills `room`, in logical pixels. Returns nothing if `id` is no Split
+    /// Panel, or is not on show.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a Split Panel has far fewer children than an f32 counts exactly"
+    )]
+    pub(super) fn split_room(&self, id: PanelId, room: Room) -> Option<(Axis, f32)> {
+        let panel = self.panel(id)?;
+        let Kind::Split(axis) = panel.kind()? else {
+            return None;
+        };
+        let placed = self
+            .placer(room)
+            .placed
+            .iter()
+            .find(|placed| placed.id == id)?
+            .rect;
+        let area = if self.shown_root().map(Panel::id) == Some(id) {
+            placed
+        } else {
+            inside(placed, room.inset)
+        };
+        let side = Span::of(area, axis);
+        let gaps = room.gap * panel.children().len().saturating_sub(1) as f32;
+        Some((axis, (side.length - gaps).max(0.0)))
     }
 
     /// Returns where every Panel on show, and every tab bar, goes when the Layout fills `room`.

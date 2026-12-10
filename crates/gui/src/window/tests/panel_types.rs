@@ -110,6 +110,60 @@ async fn choosing_a_session_closes_every_open_menu() {
 }
 
 #[tokio::test]
+async fn a_sessions_list_takes_its_preferred_width_once_the_window_is_sized() {
+    let (_dir, mut window) = window(vec![]);
+    let list = list(&window);
+
+    let _ = window.update(Message::WindowResized(iced::Size::new(1000.0, 700.0)));
+
+    let area = window.last_area.get().unwrap();
+    assert_eq!(area, euclid::rect(0.0, 0.0, 980.0, 680.0));
+    let placed = window.layout.place(room(area));
+    let rect = placed
+        .into_iter()
+        .find(|placed| placed.id == list)
+        .unwrap()
+        .rect;
+    assert_eq!(rect.size.width, 260.0);
+}
+
+#[tokio::test]
+async fn a_sessions_list_takes_its_preferred_width_before_the_window_is_sized() {
+    let (_dir, window) = window(vec![]);
+    let list = list(&window);
+
+    let area = euclid::rect(0.0, 0.0, 1000.0, 700.0);
+    let placed = window.layout.place(room(area));
+    let rect = placed
+        .into_iter()
+        .find(|placed| placed.id == list)
+        .unwrap()
+        .rect;
+    assert_eq!(rect.size.width, 260.0);
+}
+
+#[tokio::test]
+async fn a_sessions_list_keeps_its_preferred_width_when_a_sibling_closes() {
+    let (_dir, mut window) = window(vec![]);
+    let list = list(&window);
+    let _ = window.update(Message::WindowResized(iced::Size::new(1000.0, 700.0)));
+
+    let _ = window.update(Message::NewSession);
+    let closed = window.layout.focused().unwrap();
+    let _ = window.update(Message::Layout(LayoutKey::Close));
+
+    let area = window.last_area.get().unwrap();
+    let placed = window.layout.place(room(area));
+    let rect = placed
+        .into_iter()
+        .find(|placed| placed.id == list)
+        .unwrap()
+        .rect;
+    assert_eq!(rect.size.width, 260.0);
+    assert!(window.layout.content(closed).is_none());
+}
+
+#[tokio::test]
 async fn choosing_the_panel_type_a_content_panel_has_changes_nothing_but_closes_the_dropdown() {
     let (_dir, mut window, _) = launched(|_, _, _| {});
     for message in typed("kept") {

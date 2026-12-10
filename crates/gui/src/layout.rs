@@ -11,6 +11,7 @@ mod focus;
 mod fullscreen;
 mod moving;
 mod place;
+mod reflow;
 mod report;
 mod resize;
 mod saved;
@@ -56,6 +57,61 @@ impl Axis {
             Self::Horizontal => Self::Vertical,
             Self::Vertical => Self::Horizontal,
         }
+    }
+}
+
+/// How large a Content Panel would like to be, in logical pixels, along each axis. A Panel Type
+/// may have a preference for one axis, both, or neither. The preference is an attempt, not a
+/// limit: the Layout gives the Panel as much of it as the room and the other Panels allow.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SizePreference {
+    /// How wide the Panel would like to be in a horizontal Split Panel, which places its children
+    /// side by side. Missing means no preference along the width.
+    pub width: Option<f32>,
+    /// How tall the Panel would like to be in a vertical Split Panel, which places its children
+    /// one above another. Missing means no preference along the height.
+    pub height: Option<f32>,
+}
+
+impl SizePreference {
+    /// No preference along either axis.
+    pub const NONE: Self = Self {
+        width: None,
+        height: None,
+    };
+
+    /// Returns how long the Panel would like to be along `axis`, in logical pixels.
+    #[must_use]
+    pub fn along(self, axis: Axis) -> Option<f32> {
+        match axis {
+            Axis::Horizontal => self.width,
+            Axis::Vertical => self.height,
+        }
+    }
+}
+
+/// The room a Split Panel fills, and how to find what size each Content Panel prefers, for
+/// reflowing the Split's children after one is added or removed.
+pub struct Reflow<'a, C> {
+    /// The room the Layout fills, which turns preferred pixels into shares.
+    pub room: Room,
+    /// Returns the preferred size of a Content Panel.
+    pub preference: &'a dyn Fn(&C) -> SizePreference,
+}
+
+impl<C> Copy for Reflow<'_, C> {}
+
+impl<C> Clone for Reflow<'_, C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<'a, C> Reflow<'a, C> {
+    /// Creates the room and preference function for one reflow.
+    #[must_use]
+    pub fn new(room: Room, preference: &'a dyn Fn(&C) -> SizePreference) -> Self {
+        Self { room, preference }
     }
 }
 

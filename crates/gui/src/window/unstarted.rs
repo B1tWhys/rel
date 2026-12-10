@@ -56,7 +56,7 @@ impl Window {
     pub(super) fn open_unstarted(&mut self, place: Place) -> Task<Message> {
         let unstarted = self.unstarted_content(place);
         let beside = self.layout.recent(Content::is_view);
-        self.layout.open(unstarted, beside);
+        self.open_content(unstarted, beside);
         self.keyboard_to_focused()
     }
 

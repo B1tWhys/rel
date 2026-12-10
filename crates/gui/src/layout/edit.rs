@@ -1,7 +1,8 @@
 //! Opening and closing Panels, and changing how a Panel shows its children.
 
+use super::reflow::Removal;
 use super::tree::Slot;
-use super::{Axis, Kind, Layout, Node, Panel, PanelId};
+use super::{Axis, Kind, Layout, Node, Panel, PanelId, Reflow};
 
 impl<C> Layout<C> {
     /// Opens a Content Panel showing `content` as the next sibling of the Panel `beside`, or of
@@ -50,7 +51,29 @@ impl<C> Layout<C> {
     /// that had it last among those left in the Panel around `id`, or else in the whole Layout,
     /// and that Content Panel comes on show. Returns nothing if the Layout has no such Panel.
     pub fn close(&mut self, id: PanelId) -> Vec<C> {
+        self.close_with(id, None)
+    }
+
+    /// Closes the Panel `id` as [`Self::close`] does, then reflows the Split Panel around it if
+    /// its children still have a choice of room, so a Panel with a preferred size does not grow
+    /// past it because a sibling closed.
+    pub fn close_in_room(&mut self, id: PanelId, reflow: Reflow<'_, C>) -> Vec<C> {
+        self.close_with(id, Some(reflow))
+    }
+
+    /// Closes the Panel `id`, reflowing the Split Panel around it with `reflow` if it still has
+    /// more than one child. The preference function says how large each Content Panel would like
+    /// to be.
+    fn close_with(&mut self, id: PanelId, reflow: Option<Reflow<'_, C>>) -> Vec<C> {
         let parent = self.parent(id).map(Panel::id);
+        let removal = reflow.and_then(|reflow| {
+            parent.map(|parent| Removal {
+                parent,
+                removed: id,
+                reflow,
+            })
+        });
+        let current = removal.and_then(|removal| self.lengths_before_removal(removal));
         let Some(panel) = self.detach(id) else {
             return Vec::new();
         };
@@ -60,6 +83,9 @@ impl<C> Layout<C> {
             if let Some(next) = next {
                 self.touch(next);
             }
+        }
+        if let Some(removal) = removal {
+            self.reflow_after_removal(removal, current.as_deref().unwrap_or(&[]));
         }
         self.tidy();
         panel.into_contents()

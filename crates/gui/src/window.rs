@@ -57,14 +57,12 @@ use session::TrackedSession;
 use tiles::{OUTLINE_WIDTH, Tiles};
 
 use crate::asked::Controls;
-use crate::layout::{Border, Layout, LayoutReport, PanelId, Placed, Point, Rect, Room, Saved};
+use crate::layout::{
+    Border, Layout, LayoutReport, PanelId, Placed, Point, Rect, Reflow, Room, Saved,
+};
 use crate::reports::Reports;
 use crate::transcript::{ApprovalAnswer, Handlers};
 use crate::vim_prompt::KeyOutcome;
-
-/// The share of the window's width that the Sessions List starts with, where the Session View
-/// beside it has 1.
-const LIST_SHARE: f32 = 0.35;
 
 /// How far from the newest output, in logical pixels, the transcript can sit and still follow
 /// it, so that rounding in the layout does not stop it following.
@@ -296,8 +294,12 @@ pub struct Window {
     /// written once.
     dragging: bool,
     /// The area the Layout last filled when the window drew it, which a copied Layout report
-    /// places the Panels in. Missing until the window has drawn once.
+    /// places the Panels in. Missing until the window has drawn once, or first been told its
+    /// size.
     last_area: Cell<Option<Rect>>,
+    /// Panels opened before the window knew its size, which wait for the first resize to be
+    /// reflowed with their Panel Type's preferred size.
+    unfitted: Vec<PanelId>,
 }
 
 /// Something that happened in the window, for [`Window::update`] to act on.
@@ -325,6 +327,9 @@ pub enum Message {
     /// The person let go of the border they were dragging. The Layout is saved only now, not
     /// on each move of the pointer before.
     Resized,
+    /// The window was resized, or first told its size. Panels opened before this can now be
+    /// reflowed with their Panel Type's preferred size.
+    WindowResized(Size),
     /// The person changed the plain prompt.
     Edit(text_editor::Action),
     /// The person pressed a key while typing into nvim, which no widget kept for itself.
@@ -468,6 +473,7 @@ impl Window {
             layout_file,
             dragging: false,
             last_area: Cell::new(None),
+            unfitted: Vec::new(),
         };
         let first = first.map(|first| window.adopt(first));
         match window.layout_file.read() {
@@ -511,18 +517,49 @@ impl Window {
         }
     }
 
+    /// Opens `content` as the next sibling of `beside`, or of the focused Panel if `beside` is
+    /// missing or gone, gives it focus, and reflows the Split Panel it lands in with the room it
+    /// has. If the window does not know its size yet, it reflows with [`default_area`] and then
+    /// again once the first resize tells it the real room.
+    fn open_content(&mut self, content: Content, beside: Option<PanelId>) -> PanelId {
+        let panel = self.layout.open(content, beside);
+        let area = self.last_area.get().unwrap_or_else(default_area);
+        self.layout
+            .reflow_around(panel, Reflow::new(room(area), &Content::size_preference));
+        if self.last_area.get().is_none() {
+            self.unfitted.push(panel);
+        }
+        panel
+    }
+
+    /// Notes the size the window's Layout now fills, and reflows every Panel that opened before
+    /// the window knew its size, so each takes its Panel Type's preferred size where the room
+    /// allows.
+    fn window_resized(&mut self, size: Size) {
+        let area = euclid::rect(
+            0.0,
+            0.0,
+            (size.width - 2.0 * SPACING).max(0.0),
+            (size.height - 2.0 * SPACING).max(0.0),
+        );
+        self.last_area.set(Some(area));
+        for panel in self.unfitted.drain(..) {
+            self.layout
+                .reflow_around(panel, Reflow::new(room(area), &Content::size_preference));
+        }
+    }
+
     /// Opens the Layout a window starts with when none is saved: a Sessions List beside a
     /// Session View of the Session at position `first` in `views`, or beside an Empty Session
     /// View if there is no first.
     fn open_default_layout(&mut self, first: Option<usize>) {
-        let list = self.layout.open(Content::sessions_list(), None);
+        let _list = self.open_content(Content::sessions_list(), None);
         match first {
             Some(first) => self.put_on_screen(first),
             None => {
                 let _ = self.open_unstarted(Place::Worktree);
             }
         }
-        self.layout.set_share(list, LIST_SHARE);
     }
 
     /// Starts an agent for the Session of every Session View, as showing the Session would. A
@@ -603,6 +640,10 @@ impl Window {
             }
             Message::Resized => {
                 self.dragging = false;
+                Task::none()
+            }
+            Message::WindowResized(size) => {
+                self.window_resized(size);
                 Task::none()
             }
             Message::Edit(action) => self.recent_prompt_do(|prompt| prompt.perform(action)),
@@ -725,15 +766,25 @@ impl Window {
     /// Does to the Layout what the Layout key `key` asks, then gives the keyboard to the prompt
     /// of the focused Panel, so that what the person types next goes where the outline is.
     fn rearrange(&mut self, key: LayoutKey) -> Task<Message> {
+        let room = self.last_area.get().map(room);
         self.change_layout(|layout| match key {
             LayoutKey::Focus(direction) => layout.focus_toward(direction),
-            LayoutKey::Move(direction) => layout.move_toward(direction),
+            LayoutKey::Move(direction) => {
+                if let Some(room) = room {
+                    layout.move_toward_in_room(
+                        direction,
+                        Reflow::new(room, &Content::size_preference),
+                    );
+                } else {
+                    layout.move_toward(direction);
+                }
+            }
             LayoutKey::Split(axis) => layout.split(axis),
             LayoutKey::Arrange(kind) => layout.arrange(kind),
             LayoutKey::ToggleSplit => layout.toggle_split(),
             LayoutKey::FocusParent => layout.focus_parent(),
             LayoutKey::ToggleFullscreen => layout.toggle_fullscreen(),
-            LayoutKey::Close => close_focused(layout),
+            LayoutKey::Close => close_focused(layout, room),
         });
         self.keyboard_to_focused()
     }
@@ -1292,6 +1343,7 @@ impl Window {
         let window = [
             keys,
             window::close_requests().map(|_| Message::CloseRequested),
+            window::resize_events().map(|(_, size)| Message::WindowResized(size)),
             time::every(TICK).map(|_| Message::Tick),
         ];
         Subscription::batch(reports.chain(unstarted).chain(window))
@@ -1369,7 +1421,7 @@ impl Window {
             self.attach_view(panel, id);
         } else {
             let beside = self.layout.recent(Content::is_view);
-            self.layout.open(Content::view_of(id), beside);
+            self.open_content(Content::view_of(id), beside);
         }
     }
 
@@ -1769,9 +1821,8 @@ impl Window {
         let id = id.to_owned();
         let task = self.sessions.archive_in_background(id.clone());
         if let Some(panel) = self.panel_of(&id) {
-            self.change_layout(|layout| {
-                layout.close(panel);
-            });
+            let room = self.last_area.get().map(room);
+            self.change_layout(|layout| close_panel_in(layout, panel, room));
         }
         if let Some(index) = self.position(&id) {
             self.archiving.push(self.views.remove(index));
@@ -2088,6 +2139,12 @@ fn progress(phase: &Phase) -> Option<&'static str> {
     }
 }
 
+/// Returns the room the Layout assumes before iced first tells the window its size, in logical
+/// pixels. It is only a starting point; the first resize reflows the Layout into the real room.
+fn default_area() -> Rect {
+    euclid::rect(0.0, 0.0, 1000.0, 700.0)
+}
+
 /// Returns the room the window's Layout fills when it has `area`, with the gaps, inner Split
 /// Panel padding, and tab bars it draws.
 fn room(area: Rect) -> Room {
@@ -2099,10 +2156,21 @@ fn room(area: Rect) -> Room {
     }
 }
 
-/// Closes the focused Panel of `layout` with everything inside it.
-fn close_focused(layout: &mut Layout<Content>) {
+/// Closes the focused Panel of `layout` with everything inside it, reflowing its Split Panel if
+/// `room` says how much room it fills.
+fn close_focused(layout: &mut Layout<Content>, room: Option<Room>) {
     if let Some(focused) = layout.focused() {
-        layout.close(focused);
+        close_panel_in(layout, focused, room);
+    }
+}
+
+/// Closes the Panel `panel` of `layout`, reflowing its Split Panel if `room` says how much room
+/// it fills.
+fn close_panel_in(layout: &mut Layout<Content>, panel: PanelId, room: Option<Room>) {
+    if let Some(room) = room {
+        layout.close_in_room(panel, Reflow::new(room, &Content::size_preference));
+    } else {
+        layout.close(panel);
     }
 }
 

@@ -1,8 +1,9 @@
 //! Moving the focused Panel through the tree, as i3's `move` does.
 
 use super::focus::Crossing;
+use super::reflow::Removal;
 use super::tree::Slot;
-use super::{Direction, Kind, Layout, Node, Panel, PanelId};
+use super::{Direction, Kind, Layout, Node, Panel, PanelId, Reflow};
 
 impl<C> Layout<C> {
     /// Moves the focused Panel, with everything inside it, one place in `direction`.
@@ -14,13 +15,47 @@ impl<C> Layout<C> {
     /// goes around it, and the moving Panel lands beside it at the edge of the window. The
     /// outermost Panel itself does not move.
     pub fn move_toward(&mut self, direction: Direction) {
+        self.move_toward_with(direction, None);
+    }
+
+    /// Moves the focused Panel as [`Self::move_toward`] does, then reflows the Split Panels it
+    /// left and joined, so Panels with preferred sizes keep them through the move.
+    pub fn move_toward_in_room(&mut self, direction: Direction, reflow: Reflow<'_, C>) {
+        self.move_toward_with(direction, Some(reflow));
+    }
+
+    /// Moves the focused Panel, and reflows the Split Panels it left and joined if `reflow` gives
+    /// a room and the preferences of the Content Panels.
+    fn move_toward_with(&mut self, direction: Direction, reflow: Option<Reflow<'_, C>>) {
         let Some(id) = self.focused else {
             return;
         };
+        let source = self.parent(id).map(Panel::id);
         let Some(slot) = self.toward(id, direction) else {
             return;
         };
+        let destination = slot.parent;
+        let same_parent = source == Some(destination);
+        let source_removal = if same_parent {
+            None
+        } else {
+            reflow.and_then(|reflow| {
+                source.map(|source| Removal {
+                    parent: source,
+                    removed: id,
+                    reflow,
+                })
+            })
+        };
+        let source_lengths =
+            source_removal.and_then(|removal| self.lengths_before_removal(removal));
         self.relocate(id, slot);
+        if let Some(reflow) = reflow {
+            if let Some(removal) = source_removal {
+                self.reflow_after_removal(removal, source_lengths.as_deref().unwrap_or(&[]));
+            }
+            self.reflow_split(destination, reflow);
+        }
         self.tidy();
     }
 

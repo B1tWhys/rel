@@ -11,7 +11,21 @@ use rel::protocol::CodeLine;
 use super::input::Input;
 use super::list_cursor::Cursor;
 use super::menu::Menu;
-use crate::layout::PanelId;
+use crate::layout::{PanelId, SizePreference};
+
+/// How wide a Sessions List prefers to be when it is added to a horizontal Split Panel, in
+/// logical pixels. It matches the width the default Layout gives the list today, so the look of
+/// the first window does not change.
+const SESSIONS_LIST_WIDTH: f32 = 260.0;
+
+/// How wide a Build Info panel prefers to be when it is added to a horizontal Split Panel, in
+/// logical pixels. It is enough for the build's version and path to read on one line.
+const BUILD_INFO_WIDTH: f32 = 420.0;
+
+/// How tall a Menu Bar prefers to be when it is added to a vertical Split Panel, in logical
+/// pixels. It is the bar's padding and the height of its pick lists, with a little room to
+/// spare.
+const MENU_BAR_HEIGHT: f32 = 44.0;
 
 /// What one Content Panel shows, by its Panel Type. A Session View is either one with a Session
 /// or an Empty Session View, which becomes one with a Session in the same Panel.
@@ -74,6 +88,28 @@ impl PanelType {
             Self::CodingDemo => "Coding Demo",
             Self::BuildInfo => "Build Info",
             Self::MenuBar => "Menu Bar",
+        }
+    }
+
+    /// Returns how large this Panel Type would like to be along each axis, in logical pixels,
+    /// when it is added to a Split Panel. A Session View and a `CodingDemo` have no preference,
+    /// so they take the usual share of the room.
+    #[must_use]
+    pub fn size_preference(self) -> SizePreference {
+        match self {
+            Self::SessionsList => SizePreference {
+                width: Some(SESSIONS_LIST_WIDTH),
+                height: None,
+            },
+            Self::SessionView | Self::CodingDemo => SizePreference::NONE,
+            Self::BuildInfo => SizePreference {
+                width: Some(BUILD_INFO_WIDTH),
+                height: None,
+            },
+            Self::MenuBar => SizePreference {
+                width: None,
+                height: Some(MENU_BAR_HEIGHT),
+            },
         }
     }
 }
@@ -324,6 +360,13 @@ impl Content {
         }
     }
 
+    /// Returns how large this Content Panel's Panel Type would like to be along each axis, in
+    /// logical pixels, when the Panel is added to a Split Panel.
+    #[must_use]
+    pub fn size_preference(&self) -> SizePreference {
+        self.panel_type().size_preference()
+    }
+
     /// Returns whether this is a Session View, an Empty Session View included.
     pub fn is_view(&self) -> bool {
         self.panel_type() == PanelType::SessionView
@@ -366,5 +409,43 @@ impl Part {
             Self::List => "list",
         };
         format!("{part}-{panel}").into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_panel_type_has_its_size_preference() {
+        assert_eq!(
+            PanelType::SessionsList.size_preference(),
+            SizePreference {
+                width: Some(SESSIONS_LIST_WIDTH),
+                height: None,
+            }
+        );
+        assert_eq!(
+            PanelType::SessionView.size_preference(),
+            SizePreference::NONE
+        );
+        assert_eq!(
+            PanelType::CodingDemo.size_preference(),
+            SizePreference::NONE
+        );
+        assert_eq!(
+            PanelType::BuildInfo.size_preference(),
+            SizePreference {
+                width: Some(BUILD_INFO_WIDTH),
+                height: None,
+            }
+        );
+        assert_eq!(
+            PanelType::MenuBar.size_preference(),
+            SizePreference {
+                width: None,
+                height: Some(MENU_BAR_HEIGHT),
+            }
+        );
     }
 }
