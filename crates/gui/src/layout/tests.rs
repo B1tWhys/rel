@@ -936,6 +936,19 @@ fn a_panel_takes_its_share_of_a_split() {
 }
 
 #[test]
+fn a_child_takes_the_share_of_the_tab_panel_it_replaces() {
+    let mut layout = layout("h[a t[b c] d*]");
+    let tabs = layout.parent(showing(&layout, 'b')).unwrap().id();
+    layout.set_share(tabs, 3.0);
+    layout.close(showing(&layout, 'c'));
+    let widths: Vec<f32> = placed(&layout, 410.0)
+        .iter()
+        .map(|(_, rect)| rect[2])
+        .collect();
+    assert_eq!(widths, [78.0, 234.0, 78.0]);
+}
+
+#[test]
 fn a_new_panel_takes_as_much_room_as_the_panel_it_opens_beside() {
     let mut layout = layout("h[a b]");
     layout.set_share(showing(&layout, 'a'), 0.5);
